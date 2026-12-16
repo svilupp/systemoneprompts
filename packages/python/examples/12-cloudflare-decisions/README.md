@@ -16,25 +16,25 @@ Full catalog IDs (`@cf/cloudflare/clef`, `@cf/cloudflare/clef-2`, `@cf/cloudflar
 The cache separates models and providers. Repeat a request to
 observe zero token usage on a cache hit.
 
-## Run from this repository
+## Reuse the same ticket on Gemini or OpenAI
 
-The CLI reads only the current directory's `.env`. To use a shell-compatible
-repository-root `.env`, run these commands from the repository root:
+The definition pins `provider = "cloudflare"` and `model = "clef"`. Override
+both to switch. Set `GEMINI_API_KEY` or `GOOGLE_API_KEY` for Gemini and
+`OPENAI_API_KEY` for direct OpenAI. Each command uses its own provider cache.
 
 ```sh
-set -a
-. ./.env
-set +a
-# Only when CLOUDFLARE_API_KEY already holds a Workers AI bearer token:
-export CLOUDFLARE_API_TOKEN="${CLOUDFLARE_API_TOKEN:-$CLOUDFLARE_API_KEY}"
-
-# TypeScript source CLI
-bun packages/typescript/src/cli/index.ts run packages/typescript/examples/12-cloudflare-decisions/ticket.toml --state packages/typescript/examples/12-cloudflare-decisions/state.json --model clef-flash --cache --json
-
-# Python source CLI
-uv run --locked --project packages/python systemoneprompts run packages/python/examples/12-cloudflare-decisions/ticket.toml --state packages/python/examples/12-cloudflare-decisions/state.json --model clef-flash --cache --json
+ticket=examples/12-cloudflare-decisions
+systemoneprompts run "$ticket/ticket.toml" --state "$ticket/state.json" --provider gemini --model gemini-decision-2 --cache --json
+systemoneprompts run "$ticket/ticket.toml" --state "$ticket/state.json" --provider openai --model gpt-6-luna --cache --json
 ```
 
-`CLOUDFLARE_API_KEY` is a local name in this checkout, not an automatically read
-setting. Global Cloudflare API keys are not supported; the client uses bearer-token
-authentication. Programmatic clients require credentials in the process environment.
+## Run from this repository
+
+The CLI reads `.env` only in its current working directory. To use a root
+`.env`, run the source CLI from the repository root with the standard
+Cloudflare variables above. Use a Workers AI bearer token for `CLOUDFLARE_API_TOKEN`.
+
+```sh
+ticket=packages/python/examples/12-cloudflare-decisions
+uv run --locked --project packages/python systemoneprompts run "$ticket/ticket.toml" --state "$ticket/state.json" --model clef-2 --cache --json
+```

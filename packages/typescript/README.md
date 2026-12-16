@@ -60,7 +60,8 @@ state, answers, and factors.
 | `provider` | Optional `typesafe`, `openai`, `gemini`, `openrouter`, or `cloudflare` |
 | `base_url` | Optional HTTP(S) endpoint base; CLI override takes precedence |
 | `[requires]` | Required state paths and types |
-| `[questions]` | TypeSafe `noul`, `choice`, or `score` questions |
+| `[questions]` | `noul`, `choice`, `score`, or native TypeSafe `box` questions |
+| `[assets]` | Optional native TypeSafe image files or runtime slots |
 | `[factors]` | Boolean results computed from answers |
 | `[data]` | Optional application data, exported as `data` |
 
@@ -96,6 +97,9 @@ Import core functions from `systemoneprompts`:
 | `createFactorEvaluator(def.factorDefinitions)` | Compute Boolean factors from answers |
 | `generate(toml, { filename })` | Generate TypeScript source |
 | `TypeSafeClient` | Call System One; accepts `provider`, `apiKey`, `baseURL`, `cloudflareAccountId`, `fetch`, and `timeout` |
+| `CloudflareDecisionsClient` | Call Clef, Clef 2, or Clef Flash |
+| `GeminiDecisionsClient` | Call Gemini Decision 2 |
+| `OpenAIDecisionsClient` | Call OpenAI Decisions |
 
 Invalid TOML throws `SystemOnePromptsError`. Definition errors are returned as
 diagnostics; generation rejects definitions with errors.
@@ -105,9 +109,6 @@ diagnostics; generation rejects definitions with errors.
 for Choice tree searches.
 
 ## Providers
-
-Provider interfaces are not 1:1; supported features and limits vary by provider
-and model. Check compatibility before switching providers.
 
 `TypeSafeClient` sends native System One questions to TypeSafe or OpenRouter.
 `OpenAIDecisionsClient` translates those questions for direct OpenAI Decisions.
@@ -125,8 +126,9 @@ Noul, Choice, and Score answer shapes for factor evaluation.
 | Key | Constructor key > selected provider environment variable |
 
 Native TypeSafe also reads `TYPESAFE_MODEL`, then `TYPESAFE_DEFAULT_MODEL`, before
-its default model. Changing provider preserves an explicit model pin; override
-the model too when switching between native and gateway model names.
+its default model. Changing providers keeps TOML `model` and `base_url` pins.
+Check both before sending credentials to a different endpoint. Use `--model`
+and `--base-url` to override them.
 
 | Provider | Key | Default model | Base URL / environment override |
 | --- | --- | --- | --- |
@@ -240,8 +242,9 @@ See the [OpenRouter Decisions reference](https://openrouter.ai/docs/api/api-refe
 
 ### Gemini Decisions
 
-Select `provider = "gemini"` and set `GEMINI_API_KEY` (or `GOOGLE_API_KEY`).
-To try the ticket example with its model pin overridden, run
+Select `provider = "gemini"`. The client uses the first nonblank key from
+the constructor, `GEMINI_API_KEY`, then `GOOGLE_API_KEY`. From the package
+directory, override the ticket example's pinned provider and model.
 
 ```sh
 systemoneprompts run examples/12-cloudflare-decisions/ticket.toml --state examples/12-cloudflare-decisions/state.json --provider gemini --model gemini-decision-2 --cache --json
@@ -250,9 +253,11 @@ systemoneprompts run examples/12-cloudflare-decisions/ticket.toml --state exampl
 `GeminiDecisionsClient` accepts text and JSON state. The adapter converts
 structured descriptions to canonical JSON text and restores the original
 Score legends. Use 1–1,000 questions, 2–255 Choice options and 2–255 nonempty
-Score levels. Image assets and Box are unsupported. See the
+Score levels. Choice labels must have 1–128 characters, no control characters,
+and no whitespace except internal ASCII spaces. Image assets and Box require
+native TypeSafe. See the
 [Gemini Decisions guide](https://aistudio.google.com/docs/decisions-api).
-Use `createCachedGeminiDecisionsClient` from the development module for local caching.
+Use `createCachedGeminiDecisionsClient` from `systemoneprompts/dev` for local caching.
 
 ### Direct OpenAI Decisions
 
@@ -337,7 +342,7 @@ Full `@cf/cloudflare/` catalog IDs are accepted and canonicalized.
 import { CloudflareDecisionsClient } from "systemoneprompts";
 import { createCachedCloudflareDecisionsClient } from "systemoneprompts/dev";
 
-const network = new CloudflareDecisionsClient({ defaultModel: "clef-flash" });
+const network = new CloudflareDecisionsClient({ defaultModel: "clef-2" });
 const { client } = createCachedCloudflareDecisionsClient({ client: network });
 const result = await client.systemOne({
   state: { message: "The service is down for all customers." },
@@ -391,7 +396,7 @@ Labels are Choice strings, Noul Booleans, or integer Score levels.
 `--sweep <factor>` compares thresholds.
 
 For TypeSafe, CLI model precedence is `--model`, TOML `model`, `TYPESAFE_MODEL`,
-`TYPESAFE_DEFAULT_MODEL`, then `jev-latest`. In Cloudflare mode `--model` does
+`TYPESAFE_DEFAULT_MODEL`, then `jev-latest`. In legacy Cloudflare Jev mode `--model` does
 not change the catalog id `typesafe/jev`; the reported `response.model` is
 whatever Cloudflare returned.
 
@@ -448,12 +453,13 @@ For the full provider/model/configuration matrix in this checkout, run from the
 repository root:
 
 ```sh
-python3 tools/run-live-providers.py --live --language typescript --report /tmp/typescript-providers.json
+sh packages/typescript/scripts/run-quiet.sh "Live providers" -- python3 tools/run-live-providers.py --live --language typescript --report /tmp/typescript-providers.json
 ```
 
 The matrix checks all three answer types, environment and explicit constructor
 configuration, live CLI run/eval, cached repeats, and cache stats/clear. It writes
-passes, failures, and credential skips to JSON. See [live checks](live/README.md) for the model list and setup.
+passes, failures, and credential skips to JSON. Keep reports outside the repository.
+See [live checks](live/README.md) for the model list and setup.
 
 
 ## Native images and Box

@@ -42,15 +42,14 @@ All-hit requests must preserve answers and report zero token usage. Temporary
 cache directories are removed after each variation. This checks transport and
 configuration; it does not measure model accuracy.
 
-Use repeatable `--variation environment|explicit|text|cli|stdin` options to rerun
-only selected cases. Repeat `--model ID` to select one or more model IDs.
-The full matrix contains 140 checks with all credentials available.
+The default matrix contains 140 checks across both languages. Repeat
+`--model ID` and `--variation` to select cases. The
+[direct Decisions checks](../../../docs/provider-live-validation.md#direct-decisions-checks)
+also cover JSON state with structured Score criteria. Keep reports outside the repository.
 
-This checkout stores a Workers AI bearer token under the local name
-`CLOUDFLARE_API_KEY`. The clients require `CLOUDFLARE_API_TOKEN`. Add
-`--cloudflare-token-alias` to the runner only when that local value is a bearer
-token; global Cloudflare API keys are not supported. The runner maps the alias
-in child environments and leaves `.env` unchanged.
+Use `CLOUDFLARE_API_TOKEN` for a Workers AI bearer token. The matrix accepts
+`--cloudflare-token-alias` if the token is stored in `CLOUDFLARE_API_KEY`.
+Global Cloudflare API keys are unsupported.
 
 ## Package smoke suite
 

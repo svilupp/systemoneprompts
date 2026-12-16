@@ -92,7 +92,7 @@ dev factories as well as both concrete REST clients.
 The [Decisions guide](https://developers.openai.com/api/docs/guides/decisions)
 and [API reference](https://developers.openai.com/api/reference/resources/decisions/methods/create)
 were rechecked on 2026-12-16. Direct OpenAI preflight now rejects more
-than 400 questions (`openai-question-limit`) or ten Score levels
+than 400 questions (`openai-question-limit`) or more than ten Score levels
 (`openai-score-max-levels`). The definition contract is unchanged.
 
 ## Gemini Decision 2 and Clef 2 (2026-12-16)
@@ -104,7 +104,7 @@ cache scope. [Clef 2](https://developers.cloudflare.com/workers-ai/models/clef-2
 adds `clef-2` and `@cf/cloudflare/clef-2` to the existing Cloudflare provider.
 Both aliases select the same cache records. The prior `clef` default and existing
 provider caches are unchanged. See the [provider contract](SPEC.md#providers)
-for request limits and the [live test record](provider-live-validation.md) for coverage.
+for request limits and the [live test guide](provider-live-validation.md#direct-decisions-checks) for reproduction steps.
 
 ## Cloudflare Clef and Clef Flash (2026-10-07)
 

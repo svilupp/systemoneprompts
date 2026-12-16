@@ -23,6 +23,7 @@ KEYS = (
     "OPENROUTER_API_KEY",
     "CLOUDFLARE_API_TOKEN",
 )
+LIVE_SETTINGS = (*KEYS, "CLOUDFLARE_API_KEY", "CLOUDFLARE_ACCOUNT_ID")
 
 
 def main() -> int:
@@ -66,7 +67,8 @@ def main() -> int:
             for line in filename.read_text().splitlines():
                 if "=" in line and not line.strip().startswith("#"):
                     key, value = line.split("=", 1)
-                    env.setdefault(key.strip(), value.strip().strip("\"'"))
+                    if key.strip() in LIVE_SETTINGS:
+                        env.setdefault(key.strip(), value.strip().strip("\"'"))
     if args.cloudflare_token_alias and not env.get("CLOUDFLARE_API_TOKEN"):
         env["CLOUDFLARE_API_TOKEN"] = env.get("CLOUDFLARE_API_KEY", "")
     gemini_key = "GEMINI_API_KEY" if env.get("GEMINI_API_KEY", "").strip() else "GOOGLE_API_KEY"
@@ -116,12 +118,21 @@ def main() -> int:
             available.add("jev-1.14.0")
         if set(args.model) - available:
             parser.error("No matching provider/model for " + ", ".join(sorted(set(args.model) - available)))
-    secrets = [env[k] for k in (*KEYS, "CLOUDFLARE_API_KEY") if env.get(k)]
+    # Failure output can contain an account-scoped URL or an absolute source path.
+    private_values = {env[k] for k in LIVE_SETTINGS if env.get(k)}
+    private_values.update(str(p) for p in (ROOT, Path.home()) if p != p.parent)
+    secrets = sorted(private_values, key=len, reverse=True)
 
     def redact(text):
         for secret in secrets:
             text = text.replace(secret, "[redacted]")
         return text
+
+    def child_environment(key, *, cloudflare=False):
+        keep = {key}
+        if cloudflare:
+            keep.add("CLOUDFLARE_ACCOUNT_ID")
+        return {k: v for k, v in env.items() if k not in LIVE_SETTINGS or k in keep}
 
     def command(language):
         if language == "typescript":
@@ -142,7 +153,7 @@ def main() -> int:
                 continue
             if args.provider and provider != args.provider:
                 continue
-            source = dict(env)
+            source = child_environment(key, cloudflare=provider.startswith("cloudflare"))
             for name in (
                 "TYPESAFE_BASE_URL",
                 "TYPESAFE_MODEL",
@@ -152,8 +163,6 @@ def main() -> int:
                 "OPENROUTER_BASE_URL",
             ):
                 source.pop(name, None)
-            if provider not in ("cloudflare", "cloudflare-jev", "openrouter"):
-                source.pop("CLOUDFLARE_ACCOUNT_ID", None)
             for mode in args.variation or (
                 "environment",
                 "explicit",
@@ -342,7 +351,7 @@ def main() -> int:
                                     raise RuntimeError(
                                         redact(result.stdout + result.stderr)[-2000:]
                                     )
-                                outputs.append(json.loads(result.stdout))
+                                outputs.append(json.loads(redact(result.stdout)))
                             assert outputs[0]["answers"] == outputs[1]["answers"], (
                                 "Cache changed answers"
                             )
@@ -437,8 +446,8 @@ def main() -> int:
                 rows.append(row)
                 continue
             started = time.monotonic()
-            source = dict(env)
-            for name in ("CLOUDFLARE_ACCOUNT_ID", "TYPESAFE_BASE_URL", "TYPESAFE_MODEL", "TYPESAFE_DEFAULT_MODEL"):
+            source = child_environment("TYPESAFE_API_KEY")
+            for name in ("TYPESAFE_BASE_URL", "TYPESAFE_MODEL", "TYPESAFE_DEFAULT_MODEL"):
                 source.pop(name, None)
             try:
                 with tempfile.TemporaryDirectory(prefix="live-vision-") as temporary:
@@ -458,7 +467,7 @@ def main() -> int:
                         result = subprocess.run([*command(language), "run", str(definition), *flags], text=True, capture_output=True, cwd=cwd, env=source, timeout=50, check=False)
                         if result.returncode:
                             raise RuntimeError(redact(result.stdout + result.stderr)[-2000:])
-                        outputs.append(json.loads(result.stdout))
+                        outputs.append(json.loads(redact(result.stdout)))
                     assert outputs[0]["answers"] == outputs[1]["answers"], "Image cache changed answers"
                     assert outputs[1]["usage"] == {"input_tokens": 0, "output_tokens": 0}, "Image cache miss"
                     present = outputs[0]["answers"]["target_present"]

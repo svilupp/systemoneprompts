@@ -1,6 +1,6 @@
 ---
 name: systemoneprompts
-description: "Use the systemoneprompts TypeScript package to author System One TOML decision definitions, validate and generate modules, integrate native TypeSafe questions, and evaluate decisions. Includes domain organization and application-data authoring guidance. Use for systemoneprompts package work, not generic TypeSafe prompting without this package."
+description: "Author and validate systemoneprompts TOML, generate TypeScript modules, and run or evaluate decisions with TypeSafe, OpenRouter, Cloudflare Clef, Gemini, or OpenAI. Includes provider selection, caching, Boolean factors, and application data."
 ---
 
 # Using systemoneprompts
@@ -78,8 +78,8 @@ Quote date/time values intended as strings and avoid non-finite numbers.
    for the project.
 2. Generate the module using the package CLI, or load and validate definitions
    at runtime using its API. Do not hand-edit generated files.
-3. Assert state, call `TypeSafeClient.systemOne` (or Python
-   `TypeSafeClient.system_one`), and evaluate factors against its answers.
+3. Assert state, call the selected client's `systemOne` method, and evaluate
+   factors against its answers.
    Application code owns thresholds, routing and side effects.
 4. After source changes, regenerate checked-in output and use `generate --check`
    to detect stale artifacts. Follow the target package's output-path options.
@@ -114,27 +114,53 @@ const factors = evaluateFactors(response.answers);
 offline answer check, call the generated `evaluateFactors` with supplied
 answers. The TypeScript CLI has no `run --answers` option.
 
-Live `run` and `eval` select `typesafe`, `openai`, `openrouter`, or `cloudflare`
-from CLI `--provider`, then TOML `provider`, then native TypeSafe. Each provider
-uses its own credentials. OpenRouter reads `OPENROUTER_API_KEY`, defaults to
-`~typesafe/jev-latest`, and supports `openai/gpt-6-luna-decisions` through native
-questions at `https://openrouter.ai/api/alpha/decisions`. Programmatic callers use
-`TypeSafeClient({provider: "openrouter"})`. Direct OpenAI uses
-`OpenAIDecisionsClient`, `OPENAI_API_KEY`, and `gpt-6-luna` with its separate codec.
-Cloudflare Clef/Flash uses `CloudflareDecisionsClient`, `CLOUDFLARE_ACCOUNT_ID`,
-and `CLOUDFLARE_API_TOKEN`. Legacy Cloudflare Jev remains a TypeSafe client mode
-and ignores model overrides for its catalog ID.
+## Select a provider
 
-`base_url` and `--base-url` override provider endpoints without selecting a
-provider. Model precedence is CLI > TOML > provider default; pinned models stay
-pinned when provider changes. CLI `.env` loading uses the current directory only.
-Programmatic code exports credentials and constructs the matching client from
-generated metadata. `--cache` uses the selected provider's cache scope; repeat
-custom endpoints on `cache stats/clear --base-url`. See the package README for
-base URL settings, scope paths, and programmatic cache factories.
+`check` and `generate` work offline. Live `run` and `eval` select CLI
+`--provider`, then TOML `provider`, then `typesafe`. For programmatic calls,
+choose a client matching `meta.provider` and pass the generated questions,
+state and model. Generated modules do not construct a client.
 
-`check` and `generate` are offline. Live `run` and `eval` use provider
-credentials; a format or rendering edit alone does not require a live call.
+| Provider | TypeScript client | Default model | Credentials |
+| --- | --- | --- | --- |
+| `typesafe` | `TypeSafeClient` | `jev-latest` | `TYPESAFE_API_KEY` |
+| `openrouter` | `TypeSafeClient({ provider: "openrouter" })` | `~typesafe/jev-latest` | `OPENROUTER_API_KEY` |
+| `cloudflare` | `CloudflareDecisionsClient` | `clef` | `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` |
+| `gemini` | `GeminiDecisionsClient` | `gemini-decision-2` | `GEMINI_API_KEY`, then `GOOGLE_API_KEY` |
+| `openai` | `OpenAIDecisionsClient` | `gpt-6-luna` | `OPENAI_API_KEY` |
+
+The CLI reads `.env` in the current directory. Export credentials for library
+calls. Keep secrets out of definitions and generated files. Review any
+`base_url` before a live call because the selected client sends its credentials
+to that endpoint. Switching providers preserves TOML model and endpoint pins.
+Override them with `--model` and `--base-url` as needed.
+
+For the support definition above, put a message in `state.json`, for example
+`{"message":"Where is my parcel?"}`. Run the command for the desired provider.
+
+```sh
+npx systemoneprompts run support.toml --state state.json --provider cloudflare --model clef-2 --cache
+npx systemoneprompts run support.toml --state state.json --provider gemini --model gemini-decision-2 --cache
+npx systemoneprompts run support.toml --state state.json --provider openai --model gpt-6-luna --cache
+```
+
+- Cloudflare accepts `clef`, `clef-2`, and `clef-flash` with or without the
+  `@cf/cloudflare/` prefix. In `typesafe` mode, `CLOUDFLARE_ACCOUNT_ID`
+  selects legacy `typesafe/jev`. Unset it for native TypeSafe.
+- OpenRouter uses native questions for `openai/gpt-6-luna-decisions`.
+  Use the direct OpenAI client only with an OpenAI Decisions endpoint.
+- For one definition shared across the three direct clients, use text or JSON
+  state, 1–64 questions, 2–255 Choice options and 2–10 nonempty Score levels.
+  Give each Noul instructions or outcome criteria. Gemini requires Choice
+  labels of 1–128 characters with only internal ASCII spaces as whitespace.
+  See the [provider limits](../../../README.md#providers) for larger batches.
+- Image assets and Box questions require native TypeSafe and
+  `--experimental-images`. Pin `jev-1.14.0` for Box. See
+  [Native images and Box](../../../README.md#native-images-and-box).
+- Use `--cache` to reuse answers. Repeat the provider and custom base URL
+  with `cache stats` or `cache clear`. Short and full Clef IDs share records.
+  Use the provider's cache factory from `systemoneprompts/dev` for direct
+  clients. Keep local caches and evaluation reports out of version control.
 
 ## Use factors for small Boolean derivations
 

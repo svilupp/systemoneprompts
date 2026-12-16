@@ -15,8 +15,13 @@ criteria, opaque ID mapping, fractional Score legends, and whole-response valida
 `cloudflare-compatibility.json` covers local question/option/level limits and empty
 Noul tasks. These synthetic fixtures are shared by both runtime adapters.
 
-`make check-cache-parity` verifies that both runtimes read each other's OpenAI and
-Cloudflare cache records and write identical record bytes under the same scopes.
+`gemini-decisions.json` pairs a synthetic request and response with the normalized
+result. It covers canonical JSON input, literal question IDs, structured Score
+legends, Choice descriptions, Noul outcomes, and token counts.
+
+`make check-cache-parity` verifies that both runtimes can read each other's
+OpenAI, Gemini, and Cloudflare cache records and write identical bytes for the
+same request. The Gemini check also exercises CLI cache statistics and clearing.
 
 `openrouter-decisions.json` preserves native questions and fractional answers for
 Jev and Luna through the gateway. Provider-selection cases cover OpenRouter
