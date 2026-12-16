@@ -115,6 +115,14 @@ OpenRouter models use the native question format, including Luna. The direct
 `OpenAIDecisionsClient` retains its OpenAI format and accepts `OPENAI_BASE_URL`.
 See the [OpenRouter Decisions reference](https://openrouter.ai/docs/api/api-reference/alphadecisions/submit-a-decisions-request).
 
+## 0.4.0 release record
+
+Both packages add Gemini Decision 2 and Cloudflare Clef 2. Direct OpenAI
+Decisions now checks batch and Score limits locally. Existing provider
+defaults stay the same. See [Direct Decisions clients](#direct-decisions-clients)
+for limits and [example 12](packages/typescript/examples/12-cloudflare-decisions/README.md)
+for switching providers.
+
 ## 0.3.0 release record
 
 Adds experimental native PNG/JPEG assets and Jev 1.14 Box questions in both
