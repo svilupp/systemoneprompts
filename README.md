@@ -20,15 +20,17 @@ and model. Check compatibility before switching providers.
 
 The same `TypeSafeClient` talks to native TypeSafe, OpenRouter, and Cloudflare
 Workers AI. `OpenAIDecisionsClient` calls OpenAI Decisions with the same native
-questions and normalized answers. `CloudflareDecisionsClient` selects Clef or
-Clef Flash. Do not combine a custom TypeSafe base URL with legacy Cloudflare mode.
+questions and normalized answers. `GeminiDecisionsClient` calls Gemini Decision 2.
+`CloudflareDecisionsClient` selects Clef, Clef 2, or Clef Flash.
+Legacy Cloudflare mode requires the default TypeSafe base URL.
 
 | Host | Auth | How to select | Model to send |
 | --- | --- | --- | --- |
 | Native TypeSafe (`https://api.typesafe.ai`) | `TYPESAFE_API_KEY` | default | `jev-1.13.0` / `jev-latest` |
 | OpenRouter Decisions | `OPENROUTER_API_KEY` | TOML `provider = "openrouter"` or CLI `--provider openrouter` | `~typesafe/jev-latest` / `openai/gpt-6-luna-decisions` |
 | OpenAI Decisions (`https://api.openai.com/v1/decisions`) | `OPENAI_API_KEY` | TOML `provider = "openai"` or CLI `--provider openai` | `gpt-6-luna` |
-| Cloudflare Clef / Clef Flash | `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` | TOML `provider = "cloudflare"` or CLI `--provider cloudflare` | `clef` / `clef-flash` |
+| [Gemini Decisions](https://aistudio.google.com/docs/decisions-api) | `GEMINI_API_KEY` or `GOOGLE_API_KEY` | TOML `provider = "gemini"` or CLI `--provider gemini` | `gemini-decision-2` |
+| Cloudflare Clef / [Clef 2](https://developers.cloudflare.com/workers-ai/models/clef-2/) / Clef Flash | `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` | TOML `provider = "cloudflare"` or CLI `--provider cloudflare` | `clef` / `clef-2` / `clef-flash` |
 | Cloudflare Workers AI (Jev) | `CLOUDFLARE_API_TOKEN` | `CLOUDFLARE_ACCOUNT_ID` | catalog `typesafe/jev` (set by the client) |
 
 OpenRouter Decisions uses `https://openrouter.ai/api/alpha/decisions`. Set
@@ -58,12 +60,29 @@ still selects 1.13 as of 2026-10-16. Declare static files and runtime slots in
 Generated modules ship static images in a companion `.assets` directory.
 See the [image and Box guide](docs/vision.md) and example 13 in either package.
 
-`CloudflareDecisionsClient` selects Clef or Clef Flash explicitly. It supports the
-same JEV questions and JSON/text state, including structured instructions and criteria.
+`CloudflareDecisionsClient` defaults to `clef`. Select `clef-2` or `clef-flash` explicitly.
+It supports the same JEV questions and JSON/text state, including structured instructions and criteria.
 Full catalog model IDs are aliases. Calls are limited to 64 questions; arbitrary
 application IDs are mapped and restored. Image/video extensions are outside this
 integration. `--cache` isolates Cloudflare Decisions from other providers and keeps
-Clef and Clef Flash separate. See [example 12](packages/typescript/examples/12-cloudflare-decisions/README.md).
+each Clef model separate. See [example 12](packages/typescript/examples/12-cloudflare-decisions/README.md).
+
+### Using one definition across providers
+
+Run these commands from a package directory with the corresponding credentials.
+The example pins its model, so each command overrides both provider and model.
+
+```sh
+ticket=examples/12-cloudflare-decisions
+systemoneprompts run "$ticket/ticket.toml" --state "$ticket/state.json" --provider cloudflare --model clef-2 --cache
+systemoneprompts run "$ticket/ticket.toml" --state "$ticket/state.json" --provider gemini --model gemini-decision-2 --cache
+systemoneprompts run "$ticket/ticket.toml" --state "$ticket/state.json" --provider openai --model gpt-6-luna --cache
+```
+
+For a portable batch use 1–64 questions, 2–255 Choice alternatives, and 2–10
+nonempty Score levels. These adapters support text and JSON state. Images and
+Box questions remain exclusive to the native TypeSafe integration. Validate
+factor thresholds on labeled cases when switching models.
 
 ## OpenRouter Decisions
 
@@ -102,7 +121,7 @@ See the [image and Box guide](docs/vision.md) for opt-in and provider limits.
 ## 0.2.0 release record
 
 Adds OpenAI Decisions in both languages, provider selection, and local caching.
-Current `provider` values are `typesafe`, `openai`, `openrouter`, and `cloudflare`.
+The 0.2.0 `provider` values were `typesafe`, `openai`, `openrouter`, and `cloudflare`.
 Existing definitions that omit it keep their behavior. OpenAI supports text/JSON
 state and Noul, Choice, and Score questions; multimodal input is outside this API.
 Other explicit model IDs pass through to the selected provider, which validates

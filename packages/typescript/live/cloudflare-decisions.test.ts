@@ -9,7 +9,7 @@ import { CloudflareDecisionsClient, parseDefinition, partitionAnswers } from "..
 loadDotEnv();
 const gated =
   process.env.CLOUDFLARE_API_TOKEN && process.env.CLOUDFLARE_ACCOUNT_ID ? test : test.skip;
-for (const model of ["clef", "clef-flash"])
+for (const model of ["clef", "clef-2", "clef-flash"])
   gated(`Cloudflare ${model} all native types and cache`, async () => {
     const root = new URL("../examples/12-cloudflare-decisions/", import.meta.url);
     const definition = parseDefinition(await readFile(new URL("ticket.toml", root), "utf8"));

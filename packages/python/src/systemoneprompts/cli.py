@@ -32,9 +32,9 @@ USAGE = """systemoneprompts <command> [options]
 Commands:
   check     <files...> [--strict]
   generate  <files...> [--out dir] [--check]
-  run       <file> --state s.json | <stdin> [--answers a.json] [--cache] [--json] [--cache-root dir] [--base-url url] [--model name] [--provider typesafe|openai|cloudflare|openrouter]
-  eval      <file> --cases cases.jsonl [--cache] [--sweep factor] [--report out.json] [--cache-root dir] [--base-url url] [--model name] [--provider typesafe|openai|cloudflare|openrouter]
-  cache     stats | clear [--provider typesafe|openai|cloudflare|openrouter] [--cache-root dir] [--base-url url]
+  run       <file> --state s.json | <stdin> [--answers a.json] [--cache] [--json] [--cache-root dir] [--base-url url] [--model name] [--provider typesafe|openai|cloudflare|gemini|openrouter]
+  eval      <file> --cases cases.jsonl [--cache] [--sweep factor] [--report out.json] [--cache-root dir] [--base-url url] [--model name] [--provider typesafe|openai|cloudflare|gemini|openrouter]
+  cache     stats | clear [--provider typesafe|openai|cloudflare|gemini|openrouter] [--cache-root dir] [--base-url url]
 """
 
 
@@ -216,7 +216,7 @@ def _run(
 ) -> int:
     if not file:
         return fail(
-            "systemoneprompts run <file> --state s.json | <stdin> [--answers a.json] [--cache] [--json] [--cache-root dir] [--base-url url] [--model name] [--provider typesafe|openai|cloudflare|openrouter]"
+            "systemoneprompts run <file> --state s.json | <stdin> [--answers a.json] [--cache] [--json] [--cache-root dir] [--base-url url] [--model name] [--provider typesafe|openai|cloudflare|gemini|openrouter]"
         )
     definition = _load_checked(file)
     try:
@@ -356,7 +356,7 @@ def _eval(
 ) -> int:
     if not file or not cases:
         return fail(
-            "systemoneprompts eval <file> --cases cases.jsonl [--cache] [--sweep factor] [--report out.json] [--cache-root dir] [--base-url url] [--model name] [--provider typesafe|openai|cloudflare|openrouter]"
+            "systemoneprompts eval <file> --cases cases.jsonl [--cache] [--sweep factor] [--report out.json] [--cache-root dir] [--base-url url] [--model name] [--provider typesafe|openai|cloudflare|gemini|openrouter]"
         )
     try:
         if report:
@@ -430,12 +430,12 @@ def _eval(
 
 
 def _cache(action: str | None, *, provider: str | None = None, cache_root: str | None = None, base_url: str | None = None) -> int:
-    from .dev import cloudflare_cache_dir, openai_cache_dir
+    from .dev import cloudflare_cache_dir, gemini_cache_dir, openai_cache_dir
     from .provider import load_dotenv
     load_dotenv()
     selected = provider or "typesafe"
-    if selected not in ("typesafe", "openai", "cloudflare", "openrouter"):
-        return fail('provider-value: provider must be "typesafe", "openai", "cloudflare", or "openrouter"')
+    if selected not in ("typesafe", "openai", "cloudflare", "gemini", "openrouter"):
+        return fail('provider-value: provider must be "typesafe", "openai", "cloudflare", "gemini", or "openrouter"')
     if base_url is not None and selected == "typesafe":
         return fail("--base-url is only used for Decisions cache scope")
     try:
@@ -444,6 +444,8 @@ def _cache(action: str | None, *, provider: str | None = None, cache_root: str |
             directory = openrouter_cache_dir(dir=cache_root, base_url=base_url)
         elif selected == "cloudflare":
             directory = cloudflare_cache_dir(dir=cache_root, base_url=base_url)
+        elif selected == "gemini":
+            directory = gemini_cache_dir(dir=cache_root, base_url=base_url)
         elif selected == "openai":
             directory = openai_cache_dir(dir=cache_root, base_url=base_url)
         else:

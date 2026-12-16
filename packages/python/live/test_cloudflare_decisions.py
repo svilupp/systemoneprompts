@@ -1,4 +1,4 @@
-"""Explicit live checks for both Clef models; never part of offline checks."""
+"""Explicit live checks for all three Clef models; never part of offline checks."""
 
 import asyncio
 import json
@@ -18,7 +18,7 @@ load_dotenv()
     not os.environ.get("CLOUDFLARE_API_TOKEN") or not os.environ.get("CLOUDFLARE_ACCOUNT_ID"),
     reason="Cloudflare credentials not set",
 )
-@pytest.mark.parametrize("model", ["clef", "clef-flash"])
+@pytest.mark.parametrize("model", ["clef", "clef-2", "clef-flash"])
 def test_cloudflare_all_types(tmp_path, model):
     root = Path(__file__).resolve().parents[1] / "examples/12-cloudflare-decisions"
     definition = load_definition(root / "ticket.toml")

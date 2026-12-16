@@ -174,6 +174,11 @@ test("Cloudflare cache aliases, partial misses, validation, and isolation", asyn
     await expect(readonly.client.systemOne(request)).rejects.toBeInstanceOf(CacheMissError);
     await made.client.systemOne(request);
     expect(Object.keys(calls[3].questions)).toHaveLength(1);
+    await made.client.systemOne({ ...request, model: "@cf/cloudflare/clef-2" });
+    expect(calls[4].model).toBe("clef-2");
+    const clef2Hit = await made.client.systemOne({ ...request, model: "clef-2" });
+    expect(clef2Hit.usage.input_tokens).toBe(0);
+    expect(calls).toHaveLength(5);
     expect(cloudflareCacheDir({ dir, accountId: "other-account" })).not.toBe(made.cache.dir);
     expect(cloudflareCacheDir({ dir, baseURL: `${network.baseURL}/` })).toBe(made.cache.dir);
     const stats = await cli([
@@ -187,7 +192,7 @@ test("Cloudflare cache aliases, partial misses, validation, and isolation", asyn
       network.baseURL,
     ]);
     expect(stats.exitCode).toBe(0);
-    expect(stats.stdout).toContain("entries  6");
+    expect(stats.stdout).toContain("entries  9");
     expect(
       (
         await cli([

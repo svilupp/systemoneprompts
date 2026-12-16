@@ -18,6 +18,8 @@ ROOT = Path(__file__).resolve().parents[1]
 KEYS = (
     "TYPESAFE_API_KEY",
     "OPENAI_API_KEY",
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
     "OPENROUTER_API_KEY",
     "CLOUDFLARE_API_TOKEN",
 )
@@ -36,6 +38,7 @@ def main() -> int:
         action="store_true",
         help="Use local CLOUDFLARE_API_KEY as a bearer token when API_TOKEN is absent",
     )
+    parser.add_argument("--model", action="append", help="Only test these model IDs (repeatable)")
     parser.add_argument("--language", choices=("typescript", "python"))
     parser.add_argument(
         "--variation",
@@ -53,7 +56,7 @@ def main() -> int:
         help="Run only selected variations; repeat to select more than one",
     )
     parser.add_argument(
-        "--provider", choices=("typesafe", "openai", "openrouter", "cloudflare", "cloudflare-jev"),
+        "--provider", choices=("typesafe", "openai", "gemini", "openrouter", "cloudflare", "cloudflare-jev"),
         help="Run only one provider"
     )
     args = parser.parse_args()
@@ -66,6 +69,7 @@ def main() -> int:
                     env.setdefault(key.strip(), value.strip().strip("\"'"))
     if args.cloudflare_token_alias and not env.get("CLOUDFLARE_API_TOKEN"):
         env["CLOUDFLARE_API_TOKEN"] = env.get("CLOUDFLARE_API_KEY", "")
+    gemini_key = "GEMINI_API_KEY" if env.get("GEMINI_API_KEY", "").strip() else "GOOGLE_API_KEY"
     env["UV_NO_CONFIG"] = "1"
     fixture = json.loads(
         (ROOT / "conformance/v1/providers/openrouter-decisions.json").read_text()
@@ -75,6 +79,7 @@ def main() -> int:
         ("typesafe", "jev-latest", "TYPESAFE_API_KEY", "https://api.typesafe.ai"),
         ("typesafe", "jev-1.13.0", "TYPESAFE_API_KEY", "https://api.typesafe.ai"),
         ("openai", "gpt-6-luna", "OPENAI_API_KEY", "https://api.openai.com/v1"),
+        ("gemini", "gemini-decision-2", gemini_key, "https://generativelanguage.googleapis.com/v1beta"),
         (
             "openrouter",
             "~typesafe/jev-latest",
@@ -93,32 +98,24 @@ def main() -> int:
             "OPENROUTER_API_KEY",
             "https://openrouter.ai/api/alpha",
         ),
-        (
-            "cloudflare",
-            "clef",
-            "CLOUDFLARE_API_TOKEN",
-            f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/run",
-        ),
-        (
-            "cloudflare",
-            "clef-flash",
-            "CLOUDFLARE_API_TOKEN",
-            f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/run",
-        ),
-        (
-            "cloudflare",
-            "@cf/cloudflare/clef",
-            "CLOUDFLARE_API_TOKEN",
-            f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/run",
-        ),
-        (
-            "cloudflare",
-            "@cf/cloudflare/clef-flash",
-            "CLOUDFLARE_API_TOKEN",
-            f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/run",
-        ),
+        *[
+            (
+                "cloudflare",
+                prefix + name,
+                "CLOUDFLARE_API_TOKEN",
+                f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/run",
+            )
+            for prefix in ("", "@cf/cloudflare/")
+            for name in ("clef", "clef-flash", "clef-2")
+        ],
         ("cloudflare-jev", "jev-latest", "CLOUDFLARE_API_TOKEN", None),
     ]
+    if args.model:
+        available = {m for p, m, _, _ in models if not args.provider or p == args.provider}
+        if args.variation and "vision" in args.variation and args.provider in (None, "typesafe"):
+            available.add("jev-1.14.0")
+        if set(args.model) - available:
+            parser.error("No matching provider/model for " + ", ".join(sorted(set(args.model) - available)))
     secrets = [env[k] for k in (*KEYS, "CLOUDFLARE_API_KEY") if env.get(k)]
 
     def redact(text):
@@ -141,6 +138,8 @@ def main() -> int:
     def run_language(language):
         rows = []
         for index, (provider, model, key, base) in enumerate(models):
+            if args.model and model not in args.model:
+                continue
             if args.provider and provider != args.provider:
                 continue
             source = dict(env)
@@ -149,6 +148,7 @@ def main() -> int:
                 "TYPESAFE_MODEL",
                 "TYPESAFE_DEFAULT_MODEL",
                 "OPENAI_BASE_URL",
+                "GEMINI_BASE_URL",
                 "OPENROUTER_BASE_URL",
             ):
                 source.pop(name, None)
@@ -189,12 +189,13 @@ def main() -> int:
                             if (
                                 mode == "environment"
                                 and base
-                                and provider in ("typesafe", "openai", "openrouter")
+                                and provider in ("typesafe", "openai", "gemini", "openrouter")
                             ):
                                 source[
                                     {
                                         "typesafe": "TYPESAFE_BASE_URL",
                                         "openai": "OPENAI_BASE_URL",
+                                        "gemini": "GEMINI_BASE_URL",
                                         "openrouter": "OPENROUTER_BASE_URL",
                                     }[provider]
                                 ] = base
@@ -204,7 +205,7 @@ def main() -> int:
                                 "key": key,
                                 "baseURL": base + "/decisions/"
                                 if mode == "explicit"
-                                and provider in ("openrouter", "openai")
+                                and provider in ("openrouter", "openai", "gemini")
                                 else base,
                                 "mode": mode,
                                 "state": fixture["state"],
@@ -251,7 +252,10 @@ def main() -> int:
                                 check=False,
                             )
                             try:
-                                row.update(json.loads(redact(result.stdout)))
+                                probe = json.loads(redact(result.stdout))
+                                if "model" in probe:
+                                    probe["modelReported"] = probe.pop("model")
+                                row.update(probe)
                             except ValueError:
                                 row.update(
                                     status="fail",
@@ -425,6 +429,8 @@ def main() -> int:
         """Two opt-in image requests per language, then cache-only replays."""
         rows = []
         for model in ("jev-1.13.0", "jev-1.14.0"):
+            if args.model and model not in args.model:
+                continue
             row = {"language": language, "provider": "typesafe", "model": model, "variation": "vision"}
             if not env.get("TYPESAFE_API_KEY"):
                 row.update(status="skip", reason="Required provider credentials unavailable")
@@ -472,6 +478,8 @@ def main() -> int:
     languages = [args.language] if args.language else ["typescript", "python"]
     with ThreadPoolExecutor(max_workers=2) as executor:
         rows = [row for group in executor.map(run_language, languages) for row in group]
+    if not rows:
+        parser.error("No live checks matched the selected variations")
     report = {
         "date": datetime.now(timezone.utc).isoformat(),
         "rows": rows,

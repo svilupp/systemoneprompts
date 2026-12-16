@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   createCachedCloudflareDecisionsClient,
+  createCachedGeminiDecisionsClient,
   createCachedOpenAIDecisionsClient,
   createCachingFetch,
   openRouterCacheDir,
@@ -11,6 +12,7 @@ import {
 import {
   CloudflareDecisionsClient,
   createCloudflareFetch,
+  GeminiDecisionsClient,
   OpenAIDecisionsClient,
   partitionAnswers,
   TypeSafeClient,
@@ -38,6 +40,11 @@ try {
   if (config.provider === "openai") {
     client = createCachedOpenAIDecisionsClient({
       client: new OpenAIDecisionsClient(common),
+      dir,
+    }).client;
+  } else if (config.provider === "gemini") {
+    client = createCachedGeminiDecisionsClient({
+      client: new GeminiDecisionsClient(common),
       dir,
     }).client;
   } else if (config.provider === "cloudflare") {

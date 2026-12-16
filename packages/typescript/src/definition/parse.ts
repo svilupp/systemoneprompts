@@ -86,6 +86,7 @@ export function parseDefinition(source: string, opts: ParseOptions = {}): Defini
       raw.provider === "typesafe" ||
       raw.provider === "openai" ||
       raw.provider === "cloudflare" ||
+      raw.provider === "gemini" ||
       raw.provider === "openrouter"
     ) {
       provider = raw.provider;
@@ -95,7 +96,7 @@ export function parseDefinition(source: string, opts: ParseOptions = {}): Defini
         diagnostic(
           "error",
           "provider-value",
-          '`provider` must be "typesafe", "openai", "cloudflare", or "openrouter"',
+          '`provider` must be "typesafe", "openai", "cloudflare", "gemini", or "openrouter"',
           locate(index, { key: "provider" }),
         ),
       );

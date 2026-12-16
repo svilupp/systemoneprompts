@@ -63,6 +63,8 @@ export function encodeDecisionsRequest(state: unknown, questions: Questions, mod
   if (assetReferences(state).size || assetReferences(questions).size)
     incompatible("images-compatibility", "image references require native TypeSafe");
   const ids = Object.keys(questions);
+  if (ids.length > 400)
+    incompatible("openai-question-limit", "at most 400 questions are supported");
   const wire = ids.map((id, i) => {
     const question = questions[id]!;
     if (question.type === "box") incompatible("openai-box", "Box is unsupported by OpenAI");
@@ -91,6 +93,8 @@ export function encodeDecisionsRequest(state: unknown, questions: Questions, mod
         })),
       };
     }
+    if (question.criteria.length > 10)
+      incompatible("openai-score-max-levels", `question ${id} allows at most 10 levels`);
     return {
       type: "score",
       name,

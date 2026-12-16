@@ -15,4 +15,5 @@ export {
   questionHash,
 } from "./cache.js";
 export { cloudflareCacheDir, createCachedCloudflareDecisionsClient } from "./cloudflare-cache.js";
+export { createCachedGeminiDecisionsClient, geminiCacheDir } from "./gemini-cache.js";
 export { createCachedOpenAIDecisionsClient, openAICacheDir } from "./openai-cache.js";

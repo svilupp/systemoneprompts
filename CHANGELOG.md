@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Add Gemini Decision 2 with `provider = "gemini"`, typed question conversion,
+  local caching, and CLI support.
+- Accept `clef-2` and `@cf/cloudflare/clef-2` while preserving the `clef` default.
+- Reject direct OpenAI Decisions requests above 400 questions or 10 Score levels
+  before cache lookup or network I/O.
+
 ## 0.3.0 - 2026-10-18
 
 ### Added

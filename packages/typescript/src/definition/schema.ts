@@ -44,7 +44,7 @@ export interface Definition {
   /** TOML `model` pin; `undefined` lets the JEV default (or `TYPESAFE_DEFAULT_MODEL`) apply. */
   model?: string;
   baseURL?: string;
-  provider?: "typesafe" | "openai" | "cloudflare" | "openrouter";
+  provider?: "typesafe" | "openai" | "cloudflare" | "gemini" | "openrouter";
   requires: Requirements;
   /** Native TypeSafe/JEV question objects. */
   questions: Questions;

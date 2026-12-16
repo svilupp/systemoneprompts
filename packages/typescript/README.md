@@ -1,12 +1,12 @@
 # systemoneprompts
 
 Define decision questions, required state, and Boolean factors in TOML.
-Generate typed TypeScript modules and call TypeSafe, OpenAI, OpenRouter, or Cloudflare.
+Generate typed TypeScript modules and call TypeSafe, OpenAI, Gemini, OpenRouter, or Cloudflare.
 
 ## Quick start
 
 Requires Node 20+ or Bun. Set `TYPESAFE_API_KEY` for native TypeSafe API calls.
-OpenAI, OpenRouter, and Cloudflare credentials are described under [Providers](#providers).
+OpenAI, Gemini, OpenRouter, and Cloudflare credentials are described under [Providers](#providers).
 
 ```sh
 npm install systemoneprompts
@@ -57,7 +57,7 @@ state, answers, and factors.
 | --- | --- |
 | `title`, `version`, `description` | Optional metadata |
 | `model` | Optional model for API calls |
-| `provider` | Optional `typesafe`, `openai`, `openrouter`, or `cloudflare` |
+| `provider` | Optional `typesafe`, `openai`, `gemini`, `openrouter`, or `cloudflare` |
 | `base_url` | Optional HTTP(S) endpoint base; CLI override takes precedence |
 | `[requires]` | Required state paths and types |
 | `[questions]` | TypeSafe `noul`, `choice`, or `score` questions |
@@ -111,7 +111,8 @@ and model. Check compatibility before switching providers.
 
 `TypeSafeClient` sends native System One questions to TypeSafe or OpenRouter.
 `OpenAIDecisionsClient` translates those questions for direct OpenAI Decisions.
-`CloudflareDecisionsClient` handles Clef and Clef Flash. All return the same native
+`GeminiDecisionsClient` uses Gemini Decision 2.
+`CloudflareDecisionsClient` handles Clef, Clef 2, and Clef Flash. All return the same native
 Noul, Choice, and Score answer shapes for factor evaluation.
 
 ### Selection and endpoint configuration
@@ -130,11 +131,12 @@ the model too when switching between native and gateway model names.
 | Provider | Key | Default model | Base URL / environment override |
 | --- | --- | --- | --- |
 | `typesafe` | `TYPESAFE_API_KEY` | `jev-latest` | `https://api.typesafe.ai` / `TYPESAFE_BASE_URL` |
+| `gemini` | `GEMINI_API_KEY` or `GOOGLE_API_KEY` | `gemini-decision-2` | `https://generativelanguage.googleapis.com/v1beta` / `GEMINI_BASE_URL` |
 | `openai` | `OPENAI_API_KEY` | `gpt-6-luna` | `https://api.openai.com/v1` / `OPENAI_BASE_URL` |
 | `openrouter` | `OPENROUTER_API_KEY` | `~typesafe/jev-latest` | `https://openrouter.ai/api/alpha` / `OPENROUTER_BASE_URL` |
 | `cloudflare` | `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` | `clef` | `https://api.cloudflare.com/client/v4/accounts/<account>/ai/run` |
 
-OpenAI and OpenRouter append `/decisions`; Cloudflare appends its catalog model
+OpenAI, Gemini, and OpenRouter append `/decisions`; Cloudflare appends its catalog model
 path; TypeSafe appends `/v1/systemone`. OpenRouter also accepts the full
 `/api/alpha/decisions` URL and removes the final suffix before appending it.
 Use an HTTP(S) URL without credentials, query, or fragment. An endpoint override
@@ -160,7 +162,7 @@ const client = new TypeSafeClient(); // TYPESAFE_API_KEY
 
 In TypeSafe mode, `CLOUDFLARE_ACCOUNT_ID` selects this route even when
 `TYPESAFE_API_KEY` is also set. Unset the account ID to call native TypeSafe.
-Explicit OpenAI, OpenRouter, and Clef/Flash providers ignore this legacy switch.
+Explicit OpenAI, Gemini, OpenRouter, and Cloudflare providers ignore this legacy switch.
 
 Set `cloudflareAccountId` (or `CLOUDFLARE_ACCOUNT_ID`). The client then treats
 `apiKey` as a Cloudflare token (`CLOUDFLARE_API_TOKEN` when `apiKey` is
@@ -236,7 +238,25 @@ with the OpenRouter key in `TYPESAFE_API_KEY`) still calls `/v1/systemone`.
 New integrations should select `openrouter` explicitly.
 See the [OpenRouter Decisions reference](https://openrouter.ai/docs/api/api-reference/alphadecisions/submit-a-decisions-request).
 
+### Gemini Decisions
+
+Select `provider = "gemini"` and set `GEMINI_API_KEY` (or `GOOGLE_API_KEY`).
+To try the ticket example with its model pin overridden, run
+
+```sh
+systemoneprompts run examples/12-cloudflare-decisions/ticket.toml --state examples/12-cloudflare-decisions/state.json --provider gemini --model gemini-decision-2 --cache --json
+```
+
+`GeminiDecisionsClient` accepts text and JSON state. The adapter converts
+structured descriptions to canonical JSON text and restores the original
+Score legends. Use 1–1,000 questions, 2–255 Choice options and 2–255 nonempty
+Score levels. Image assets and Box are unsupported. See the
+[Gemini Decisions guide](https://aistudio.google.com/docs/decisions-api).
+Use `createCachedGeminiDecisionsClient` from the development module for local caching.
+
 ### Direct OpenAI Decisions
+
+Direct OpenAI accepts 1–400 questions, 2–255 Choice options and 2–10 Score levels.
 
 Select `provider = "openai"` in TOML or pass `--provider openai` to `run` / `eval`.
 CLI selection overrides TOML; omission keeps TypeSafe. Set `OPENAI_API_KEY`.
@@ -281,7 +301,7 @@ systemoneprompts cache clear --provider openai
 `--cache-root /path/to/root` selects a custom root for run/eval and cache
 management. OpenAI appends `providers/openai-decisions/v1/<base-url-hash>/cache`;
 TypeSafe appends `cache`. Defaults remain under `.systemoneprompts`. Cache stats
-and clearing default to TypeSafe; pass `--provider openai`, `--provider openrouter`,
+and clearing default to TypeSafe; pass `--provider openai`, `--provider gemini`, `--provider openrouter`,
 or `--provider cloudflare` to select a Decisions scope.
 For a custom OpenAI constructor endpoint, use `cache --provider openai --base-url URL`
 to manage that scope. Provider, adapter version, and endpoint scopes stay isolated.
@@ -304,12 +324,13 @@ console.log(cache.dir, cache.stats());
 Use the dev factory for caching; passing a bare cache as raw network injection
 is rejected because it would bypass canonical request interception.
 
-### Cloudflare Clef and Clef Flash
+### Cloudflare Clef, Clef 2, and Clef Flash
 
 Set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`. The CLI reads `.env` in
 the current working directory; programmatic clients read the process environment.
 See [example 12](examples/12-cloudflare-decisions/README.md) for repository-root setup. Select `provider = "cloudflare"`
-and `model = "clef"` or `"clef-flash"` in TOML, or pass `--provider cloudflare --model clef-flash`.
+and `model = "clef-2"` in TOML, or pass `--provider cloudflare --model clef-2`.
+The default remains `clef`. Select `clef-flash` for Clef Flash.
 Full `@cf/cloudflare/` catalog IDs are accepted and canonicalized.
 
 ```ts
@@ -341,7 +362,7 @@ Default records live under
 `.systemoneprompts/providers/cloudflare-decisions/v1/<sha256-run-base-url>/cache/`.
 A factory `dir` or CLI `--cache-root` selects the root. Cache management uses
 `--provider cloudflare`; `--base-url` selects a custom run-base URL scope.
-Model aliases share records, while Clef and Clef Flash have separate model keys.
+Each Clef model has separate records shared by its short and full names.
 
 See [example 12](examples/12-cloudflare-decisions/README.md). Existing
 `TypeSafeClient` Cloudflare mode continues to select `typesafe/jev`.
@@ -384,7 +405,8 @@ All-hit requests return the original answers and zero token usage.
 | TypeSafe / legacy Cloudflare Jev | `cache/` |
 | Direct OpenAI | `providers/openai-decisions/v1/<base-url-hash>/cache/` |
 | OpenRouter | `providers/openrouter-decisions/v1/<base-url-hash>/cache/` |
-| Clef / Clef Flash | `providers/cloudflare-decisions/v1/<run-base-url-hash>/cache/` |
+| Gemini | `providers/gemini-decisions/v1/<base-url-hash>/cache/` |
+| Clef / Clef 2 / Clef Flash | `providers/cloudflare-decisions/v1/<run-base-url-hash>/cache/` |
 
 Models have separate record keys. Decisions endpoints have separate scopes;
 credentials do not enter hashes. `cache stats` and `cache clear` do not read TOML.

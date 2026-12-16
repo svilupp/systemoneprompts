@@ -34,6 +34,7 @@ check-docs:
 
 check-cache-parity:
 	cd packages/typescript && sh scripts/run-quiet.sh "Image cache parity" -- python3 ../../tools/check-image-cache-parity.py
+	cd packages/typescript && sh scripts/run-quiet.sh "Gemini cache parity" -- python3 ../../tools/check-gemini-cache-parity.py
 	cd packages/typescript && sh scripts/run-quiet.sh "Cloudflare cache parity" -- python3 ../../tools/check-cloudflare-cache-parity.py
 	cd packages/typescript && sh scripts/run-quiet.sh "OpenAI cache parity" -- python3 ../../tools/check-openai-cache-parity.py
 
