@@ -53,4 +53,4 @@ publish-typescript: release-check-typescript
 	cd packages/typescript && bun run release:publish
 
 publish-python: release-check-python
-	cd packages/python && uv run --locked python scripts/publish.py
+	cd packages/python && uv --no-config run --locked python scripts/publish.py

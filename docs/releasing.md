@@ -5,13 +5,16 @@ release candidate is 0.4.0. The packages publish independently.
 
 ```sh
 node packages/typescript/scripts/release-prepare.mjs --version 0.4.0
-UV_NO_CONFIG=1 python3 packages/python/scripts/release-prepare.py --version 0.4.0
+python3 packages/python/scripts/release-prepare.py --version 0.4.0
 ```
 
 Keep TypeScript's `CLIENT_VERSION` and Python's source-checkout version fallback
 in `src/client.ts` and `src/systemoneprompts/client.py` aligned with their package
-versions. Python's preparation script also updates `uv.lock`. Update the
-TypeScript asset bundle generator version in `src/generate/generate.ts` and
+versions. Python's preparation script updates `uv.lock` with `uv --no-config lock`.
+Use that same command for manual lock updates. Release checks and the locked
+publish command ignore local resolver policies such as `exclude-newer`.
+
+Update the TypeScript asset bundle generator version in `src/generate/generate.ts` and
 the package version in `docs/SPEC.md`. Regenerate the example and all three
 HTML specifications from the repository root.
 

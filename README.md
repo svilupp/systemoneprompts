@@ -144,7 +144,7 @@ See the [changelog](CHANGELOG.md) for release notes and the dated
 ## Development
 
 Install dependencies from each package directory with
-`bun install --frozen-lockfile` or `uv sync --locked --dev`. From the repository root:
+`bun install --frozen-lockfile` or `uv --no-config sync --locked --dev`. From the repository root:
 
 ```sh
 make check
