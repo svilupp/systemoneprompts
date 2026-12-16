@@ -25,7 +25,8 @@ def main() -> int:
     if count != 1:
         raise SystemExit("could not update version in pyproject.toml")
     path.write_text(updated, encoding="utf-8")
-    subprocess.run(["uv", "lock"], cwd=ROOT, check=True)
+    # Match the release checks even when a user has a global exclude-newer policy.
+    subprocess.run(["uv", "--no-config", "lock"], cwd=ROOT, check=True)
     print(f"Prepared systemoneprompts -> {args.version}")
     print("Update CHANGELOG.md, run scripts/release-check.py, review the diff, then run scripts/publish.py.")
     return 0

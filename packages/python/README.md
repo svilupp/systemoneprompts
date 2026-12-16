@@ -425,7 +425,7 @@ systemoneprompts cache clear --provider openrouter --cache-root /tmp/decisions-c
 Run from this package directory:
 
 ```sh
-uv sync --locked --dev
+uv --no-config sync --locked --dev
 sh scripts/run-quiet.sh "Checks" -- uv run --locked python scripts/check.py
 sh scripts/run-quiet.sh "Release checks" -- uv run --locked python scripts/release-check.py
 ```
@@ -436,18 +436,21 @@ package outside the repository. Use `scripts/run-quiet.sh` for focused tests
 too; it retains full logs and prints failures.
 
 After editing example definitions, run
-`uv run --locked systemoneprompts generate examples/*/*.toml`.
+`uv --no-config run --locked systemoneprompts generate examples/*/*.toml`.
 
 Live tests are explicit; each provider needs its own credentials. Missing keys
 skip that provider in the package smoke suite:
 
 ```sh
-uv sync --locked --dev
+uv --no-config sync --locked --dev
 sh scripts/run-quiet.sh "Live tests" -- uv run --locked pytest live
 ```
 
-After release checks pass, `uv run --locked python scripts/publish.py` builds
-and publishes the wheel and sdist to PyPI.
+Run `make publish-python` from the repository root to check, build and publish
+the wheel and sdist to PyPI. From a standalone package directory, run the
+release checks above, then `uv --no-config run --locked python scripts/publish.py`.
+Regenerate the lockfile with `uv --no-config lock` to keep machine-specific
+resolver settings out of the release.
 
 For the full provider/model/configuration matrix in this checkout, run from the
 repository root:
