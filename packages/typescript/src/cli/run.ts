@@ -21,7 +21,7 @@ export async function runRun(
 ): Promise<void> {
   if (!file) {
     fail(
-      "systemoneprompts run <file> --state s.json | <stdin> [--cache] [--json] [--base-url url] [--model name] [--provider typesafe|openai|cloudflare|openrouter]",
+      "systemoneprompts run <file> --state s.json | <stdin> [--cache] [--json] [--base-url url] [--model name] [--provider typesafe|openai|cloudflare|gemini|openrouter]",
     );
   }
   const def = await loadChecked(file);

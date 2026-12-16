@@ -10,25 +10,24 @@ Validate definitions and generate typed modules for TypeScript or Python.
 | [TypeScript](packages/typescript/README.md) | `npm install systemoneprompts` or `bun add systemoneprompts` | Node 20+ or Bun |
 | [Python](packages/python/README.md) | `pip install systemoneprompts` | Python 3.11+ |
 
-Each package README includes a working example. Both packages ship the same
-thirteen examples.
+Each package README starts with a working example. This repository includes
+the same 13 examples for [TypeScript](packages/typescript/examples/) and
+[Python](packages/python/examples/). The [authoring skill](packages/typescript/docs/skills/systemoneprompts/SKILL.md)
+also ships in the npm package.
 
 ## Providers
 
-Provider interfaces are not 1:1; supported features and limits vary by provider
-and model. Check compatibility before switching providers.
-
-The same `TypeSafeClient` talks to native TypeSafe, OpenRouter, and Cloudflare
-Workers AI. `OpenAIDecisionsClient` calls OpenAI Decisions with the same native
-questions and normalized answers. `CloudflareDecisionsClient` selects Clef or
-Clef Flash. Do not combine a custom TypeSafe base URL with legacy Cloudflare mode.
+Both packages use the same TOML questions and return the same Noul, Choice,
+and Score answer shapes. The CLI selects a client from `--provider`, then TOML
+`provider`, then `typesafe`. Application code constructs the client directly.
 
 | Host | Auth | How to select | Model to send |
 | --- | --- | --- | --- |
 | Native TypeSafe (`https://api.typesafe.ai`) | `TYPESAFE_API_KEY` | default | `jev-1.13.0` / `jev-latest` |
 | OpenRouter Decisions | `OPENROUTER_API_KEY` | TOML `provider = "openrouter"` or CLI `--provider openrouter` | `~typesafe/jev-latest` / `openai/gpt-6-luna-decisions` |
 | OpenAI Decisions (`https://api.openai.com/v1/decisions`) | `OPENAI_API_KEY` | TOML `provider = "openai"` or CLI `--provider openai` | `gpt-6-luna` |
-| Cloudflare Clef / Clef Flash | `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` | TOML `provider = "cloudflare"` or CLI `--provider cloudflare` | `clef` / `clef-flash` |
+| [Gemini Decisions](https://aistudio.google.com/docs/decisions-api) | `GEMINI_API_KEY` or `GOOGLE_API_KEY` | TOML `provider = "gemini"` or CLI `--provider gemini` | `gemini-decision-2` |
+| Cloudflare Clef / [Clef 2](https://developers.cloudflare.com/workers-ai/models/clef-2/) / Clef Flash | `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` | TOML `provider = "cloudflare"` or CLI `--provider cloudflare` | `clef` / `clef-2` / `clef-flash` |
 | Cloudflare Workers AI (Jev) | `CLOUDFLARE_API_TOKEN` | `CLOUDFLARE_ACCOUNT_ID` | catalog `typesafe/jev` (set by the client) |
 
 OpenRouter Decisions uses `https://openrouter.ai/api/alpha/decisions`. Set
@@ -45,25 +44,48 @@ envelope. TOML `model` and CLI `--model` do not change that catalog id.
 Code samples live in the [TypeScript](packages/typescript/README.md#providers)
 and [Python](packages/python/README.md#providers) READMEs.
 
-`OpenAIDecisionsClient` adds OpenAI's Decisions backend with the same questions
-and normalized answers. Set `OPENAI_API_KEY`, then select `provider = "openai"`
-in TOML or `--provider openai` on `run` / `eval`. It defaults to `gpt-6-luna`;
-explicit model pins are preserved. `--cache` reuses the local per-question cache,
-with a provider/version/endpoint scope for OpenAI.
+### Direct Decisions clients
 
-Native TypeSafe also supports experimental PNG/JPEG assets and Jev 1.14 `box`
+| Client | Default model | Questions per request | Choice options | Score levels |
+| --- | --- | --- | --- | --- |
+| `CloudflareDecisionsClient` | `clef` | 1–64 | 2–255 | 2–10 |
+| `GeminiDecisionsClient` | `gemini-decision-2` | 1–1,000 | 2–255 | 2–255 |
+| `OpenAIDecisionsClient` | `gpt-6-luna` | 1–400 | 2–255 | 2–10 |
+
+Select Clef 2 with `--model clef-2`. Its full catalog ID
+`@cf/cloudflare/clef-2` uses the same cache entries. For Gemini, the first
+nonblank key wins in the order `GEMINI_API_KEY`, then `GOOGLE_API_KEY`.
+The CLI loads `.env` from the current directory. Keep credentials out of
+definitions, examples, and generated modules.
+
+### Native TypeSafe images
+
+Native TypeSafe supports experimental PNG/JPEG assets and Jev 1.14 `box`
 questions. Pin `jev-1.14.0` for Box and pass `--experimental-images`; `jev-latest`
 still selects 1.13 as of 2026-10-16. Declare static files and runtime slots in
 `[assets]`, and reference them as `<asset:id>` in question strings or state.
 Generated modules ship static images in a companion `.assets` directory.
 See the [image and Box guide](docs/vision.md) and example 13 in either package.
 
-`CloudflareDecisionsClient` selects Clef or Clef Flash explicitly. It supports the
-same JEV questions and JSON/text state, including structured instructions and criteria.
-Full catalog model IDs are aliases. Calls are limited to 64 questions; arbitrary
-application IDs are mapped and restored. Image/video extensions are outside this
-integration. `--cache` isolates Cloudflare Decisions from other providers and keeps
-Clef and Clef Flash separate. See [example 12](packages/typescript/examples/12-cloudflare-decisions/README.md).
+### Using one definition across providers
+
+Run [example 12](packages/typescript/examples/12-cloudflare-decisions/README.md)
+from either package directory with the CLI installed. A provider change keeps
+any TOML `model` and `base_url` pins. This example sets `model` and leaves
+`base_url` unset.
+
+```sh
+ticket=examples/12-cloudflare-decisions
+systemoneprompts run "$ticket/ticket.toml" --state "$ticket/state.json" --provider cloudflare --model clef-2 --cache
+systemoneprompts run "$ticket/ticket.toml" --state "$ticket/state.json" --provider gemini --model gemini-decision-2 --cache
+systemoneprompts run "$ticket/ticket.toml" --state "$ticket/state.json" --provider openai --model gpt-6-luna --cache
+```
+
+These clients accept text and JSON state. For portability, use nonempty Score
+levels and short Choice labels without surrounding whitespace. See the
+[provider contract](docs/SPEC.md#providers) for exact limits. The cache separates
+providers, endpoints, and models. Validate factor thresholds on labeled cases
+when switching models.
 
 ## OpenRouter Decisions
 
@@ -93,6 +115,14 @@ OpenRouter models use the native question format, including Luna. The direct
 `OpenAIDecisionsClient` retains its OpenAI format and accepts `OPENAI_BASE_URL`.
 See the [OpenRouter Decisions reference](https://openrouter.ai/docs/api/api-reference/alphadecisions/submit-a-decisions-request).
 
+## 0.4.0 release record
+
+Both packages add Gemini Decision 2 and Cloudflare Clef 2. Direct OpenAI
+Decisions now checks batch and Score limits locally. Existing provider
+defaults stay the same. See [Direct Decisions clients](#direct-decisions-clients)
+for limits and [example 12](packages/typescript/examples/12-cloudflare-decisions/README.md)
+for switching providers.
+
 ## 0.3.0 release record
 
 Adds experimental native PNG/JPEG assets and Jev 1.14 Box questions in both
@@ -102,14 +132,14 @@ See the [image and Box guide](docs/vision.md) for opt-in and provider limits.
 ## 0.2.0 release record
 
 Adds OpenAI Decisions in both languages, provider selection, and local caching.
-Current `provider` values are `typesafe`, `openai`, `openrouter`, and `cloudflare`.
+The 0.2.0 `provider` values were `typesafe`, `openai`, `openrouter`, and `cloudflare`.
 Existing definitions that omit it keep their behavior. OpenAI supports text/JSON
 state and Noul, Choice, and Score questions; multimodal input is outside this API.
 Other explicit model IDs pass through to the selected provider, which validates
 availability. The OpenAI integration is verified with `gpt-6-luna`.
 
 See the [changelog](CHANGELOG.md) for release notes and the dated
-[provider benchmark](docs/provider-benchmark.md) for the comparison across all providers.
+[provider benchmark](docs/provider-benchmark.md) for the models tested in that run.
 
 ## Development
 
@@ -126,17 +156,16 @@ Regenerate the Python lockfile with `uv --no-config lock` from `packages/python`
 to avoid recording user-level resolver settings that are absent in CI.
 
 Checks use `scripts/run-quiet.sh`: short output on success, full logs on failure.
-The [live validation record](docs/provider-live-validation.md) covers both languages.
-Live provider tests are separate. Run all documented provider/model variations
-in both languages with:
+The [live test guide](docs/provider-live-validation.md) includes a focused check
+for all three direct Decisions clients. To run the default matrix in both languages:
 
 ```sh
-python3 tools/run-live-providers.py --live --report /tmp/provider-matrix.json
+sh packages/typescript/scripts/run-quiet.sh "Live providers" -- python3 tools/run-live-providers.py --live --report /tmp/provider-matrix.json
 ```
 
 The runner loads repository-root `.env` and exported variables, preserves exported
-values, and reports missing credentials as skips. See the package live guides for
-coverage and the local Cloudflare token alias.
+values, and reports missing credentials as skips. Add `--require-credentials`
+to fail on skips. Keep reports outside the repository.
 
 Both packages follow the [v1 specification](docs/SPEC.md) and
 [shared test cases](conformance/v1/). After editing shared files, run

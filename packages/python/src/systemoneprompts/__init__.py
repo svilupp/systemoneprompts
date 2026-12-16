@@ -17,6 +17,7 @@ from .cloudflare_decisions import CloudflareDecisionsClient, CloudflareDecisions
 from .definition import Definition, check_definition, load_definition, parse_definition
 from .diagnostics import Diagnostic, SystemOnePromptsError, errors_of, format_diagnostic, has_errors
 from .factors import NOUL_CUTOFF, Factor, compare, create_factor_evaluator, is_known_native_answer
+from .gemini_decisions import GeminiDecisionsClient, GeminiDecisionsError
 from .generator import generate, render_definition
 from .model import DEFAULT_MODEL, read_env_model, resolve_model
 from .openai_decisions import OpenAIDecisionsClient, OpenAIDecisionsError
@@ -31,6 +32,8 @@ __all__ = [
     "validate_assets",
     "CloudflareDecisionsClient",
     "CloudflareDecisionsError",
+    "GeminiDecisionsClient",
+    "GeminiDecisionsError",
     "OpenAIDecisionsClient",
     "OpenAIDecisionsError",
     "DEFAULT_MODEL",

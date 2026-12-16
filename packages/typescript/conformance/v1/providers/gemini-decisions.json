@@ -1,0 +1,63 @@
+{
+  "state": {"z": "Refund immediately", "a": 1},
+  "questions": {
+    "ticket.urgent": {
+      "type": "noul",
+      "instructions": "Is the request urgent?",
+      "criteria": {"true": {"signal": "Immediately"}, "false": "No deadline"}
+    },
+    "__proto__": {
+      "type": "choice",
+      "instructions": {"task": "Route the request"},
+      "criteria": {"billing": ["Refund", "Payment"], "other": null}
+    },
+    "severity / 10": {
+      "type": "score",
+      "criteria": ["Low", {"impact": "High"}]
+    }
+  },
+  "request": {
+    "model": "gemini-decision-2",
+    "input": "{\"a\":1,\"z\":\"Refund immediately\"}",
+    "questions": {
+      "q0": {
+        "type": "noul",
+        "instructions": "Is the request urgent?",
+        "criteria": {"true_description": "{\"signal\":\"Immediately\"}", "false_description": "No deadline"}
+      },
+      "q1": {
+        "type": "choice",
+        "instructions": "{\"task\":\"Route the request\"}",
+        "criteria": {"billing": "[\"Refund\",\"Payment\"]", "other": ""}
+      },
+      "q2": {
+        "type": "score",
+        "instructions": "Evaluate the supplied evidence against the criteria.",
+        "criteria": ["Low", "{\"impact\":\"High\"}"]
+      }
+    }
+  },
+  "response": {
+    "usage": {"total_input_tokens": 123, "total_output_tokens": 0, "total_tokens": 123},
+    "answers": {
+      "q2": {
+        "type": "score", "score": 0.7, "confidence": 0.56,
+        "probabilities": {"0": 0.3, "1": 0.7}, "legend": {"0": "Low", "1": "{\"impact\":\"High\"}"}
+      },
+      "q0": {"type": "noul", "noul": 0.997, "confidence": 0.997},
+      "q1": {"type": "choice", "choice": "billing", "confidence": 1, "probabilities": {"billing": 1, "other": 0}}
+    }
+  },
+  "result": {
+    "model": "gemini-decision-2",
+    "usage": {"input_tokens": 123, "output_tokens": 0},
+    "answers": {
+      "ticket.urgent": {"type": "noul", "noul": 0.997, "confidence": 0.997},
+      "__proto__": {"type": "choice", "choice": "billing", "confidence": 1, "probabilities": {"billing": 1, "other": 0}},
+      "severity / 10": {
+        "type": "score", "score": 0.7, "confidence": 0.56,
+        "probabilities": {"0": 0.3, "1": 0.7}, "legend": {"0": "Low", "1": {"impact": "High"}}
+      }
+    }
+  }
+}

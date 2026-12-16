@@ -31,5 +31,6 @@ cd packages/python && sh scripts/run-quiet.sh "Checks" -- uv run --locked python
 ```
 
 Use the same wrapper for package smoke, release, and focused test commands.
-Deterministic checks stay offline; live provider tests are explicit and require
-`TYPESAFE_API_KEY`.
+Deterministic checks stay offline. Live checks require explicit invocation and
+the selected provider's credentials. See the [live test guide](docs/provider-live-validation.md).
+Keep credentials in the environment or an ignored `.env` and reports outside the repository.

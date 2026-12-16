@@ -27,6 +27,8 @@ for (const name of [
   "OpenAIDecisionsError",
   "CloudflareDecisionsClient",
   "CloudflareDecisionsError",
+  "GeminiDecisionsClient",
+  "GeminiDecisionsError",
 ]) {
   if (!source.includes(name)) throw new Error(`public API is missing ${name}`);
 }

@@ -9,7 +9,9 @@ import { parseDefinition } from "../definition/parse.js";
 import type { Definition } from "../definition/schema.js";
 import { type CachingFetch, createCachingFetch } from "../dev/cache.js";
 import { createCachedCloudflareDecisionsClient } from "../dev/cloudflare-cache.js";
+import { createCachedGeminiDecisionsClient } from "../dev/gemini-cache.js";
 import { createCachedOpenAIDecisionsClient } from "../dev/openai-cache.js";
+import { GEMINI_MODEL, GeminiDecisionsClient } from "../gemini-decisions.js";
 import { readEnvModel, resolveModel } from "../model.js";
 import { OpenAIDecisionsClient } from "../openai-decisions.js";
 import { openRouterBaseURL, openRouterCacheDir } from "../openrouter.js";
@@ -74,9 +76,12 @@ export function createClient(
     provider !== "typesafe" &&
     provider !== "openai" &&
     provider !== "cloudflare" &&
+    provider !== "gemini" &&
     provider !== "openrouter"
   )
-    fail('provider-value: provider must be "typesafe", "openai", "cloudflare", or "openrouter"');
+    fail(
+      'provider-value: provider must be "typesafe", "openai", "cloudflare", "gemini", or "openrouter"',
+    );
   const baseURL = options.baseURL ?? def.baseURL;
   if (provider === "openrouter") {
     const endpoint = openRouterBaseURL(baseURL);
@@ -107,6 +112,18 @@ export function createClient(
           ...createCachedCloudflareDecisionsClient({ client: network, dir: options.cacheRoot }),
           model,
         }
+      : { client: network, model };
+  }
+  if (provider === "gemini") {
+    if (options.model !== undefined && !options.model.trim())
+      fail("gemini-model: model must be nonblank");
+    const network = new GeminiDecisionsClient({
+      baseURL,
+      defaultModel: resolveModel(GEMINI_MODEL, def.model, options.model),
+    });
+    const model = network.defaultModel;
+    return options.cache
+      ? { ...createCachedGeminiDecisionsClient({ client: network, dir: options.cacheRoot }), model }
       : { client: network, model };
   }
   if (provider === "openai") {

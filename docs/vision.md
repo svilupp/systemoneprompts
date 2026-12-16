@@ -15,7 +15,7 @@ Pin `jev-1.14.0` for Box. As of 2026-10-16, `jev-preview` selects 1.14 and
 `jev-latest` selects 1.13. Images work with both 1.13 and 1.14; Box needs 1.14.
 TypeSafe marks this API experimental. `--experimental-images` sends
 `TypeSafe-Danger-Zone-Images: true`. Programmatic clients require that header too.
-OpenAI, OpenRouter, Cloudflare Decisions, and legacy Cloudflare/Jev reject
+OpenAI, Gemini, OpenRouter, Cloudflare Decisions, and legacy Cloudflare/Jev reject
 image assets and Box locally, including when a cache might contain an answer.
 
 ## Declare assets

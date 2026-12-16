@@ -371,3 +371,27 @@ test("taxonomy accepts either REST client", async () => {
     ).toEqual([{ path: ["A"], probability: 0.8 }]);
   }
 });
+
+test("OpenAI rejects oversized batches or score rubrics before transport", async () => {
+  let calls = 0;
+  const client = new OpenAIDecisionsClient({
+    apiKey: "test",
+    fetch: async () => {
+      calls++;
+      return Response.json({});
+    },
+  });
+  const questions = Object.fromEntries(
+    Array.from({ length: 401 }, (_, i) => [String(i), { type: "noul", instructions: "OK?" }]),
+  ) as Questions;
+  await expect(client.systemOne({ state: "Hi", questions })).rejects.toMatchObject({
+    code: "openai-question-limit",
+  });
+  await expect(
+    client.systemOne({
+      state: "Hi",
+      questions: { q: { type: "score", criteria: ["0", "1", ...Array(9).fill("more")] } },
+    }),
+  ).rejects.toMatchObject({ code: "openai-score-max-levels" });
+  expect(calls).toBe(0);
+});

@@ -107,11 +107,11 @@ def parse_definition(source: str, *, filename: str | None = None) -> Definition:
             diagnostics.append(diagnostic("error", "base-url", "base_url must be an HTTP(S) URL without credentials, query, or fragment", locate(index, key="base_url")))
     provider = None
     if "provider" in raw:
-        if raw["provider"] in ("typesafe", "openai", "cloudflare", "openrouter"):
+        if raw["provider"] in ("typesafe", "openai", "cloudflare", "gemini", "openrouter"):
             provider = raw["provider"]
             meta["provider"] = provider
         else:
-            diagnostics.append(diagnostic("error", "provider-value", '`provider` must be "typesafe", "openai", "cloudflare", or "openrouter"', locate(index, key="provider")))
+            diagnostics.append(diagnostic("error", "provider-value", '`provider` must be "typesafe", "openai", "cloudflare", "gemini", or "openrouter"', locate(index, key="provider")))
     model: str | None = None
     if "model" in raw:
         if isinstance(raw["model"], str) and raw["model"].strip():

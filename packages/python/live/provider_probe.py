@@ -11,10 +11,16 @@ from pathlib import Path
 
 import httpx2
 
-from systemoneprompts import CloudflareDecisionsClient, OpenAIDecisionsClient, partition_answers
+from systemoneprompts import (
+    CloudflareDecisionsClient,
+    GeminiDecisionsClient,
+    OpenAIDecisionsClient,
+    partition_answers,
+)
 from systemoneprompts.client import TypeSafeClient
 from systemoneprompts.dev import (
     create_cached_cloudflare_decisions_client,
+    create_cached_gemini_decisions_client,
     create_cached_openai_decisions_client,
 )
 from systemoneprompts.openrouter import openrouter_cache_dir
@@ -47,6 +53,10 @@ def main() -> int:
             if config["provider"] == "openai":
                 network = OpenAIDecisionsClient(**common)
                 cached = create_cached_openai_decisions_client(client=network, dir=directory)
+                client = cached["client"]
+            elif config["provider"] == "gemini":
+                network = GeminiDecisionsClient(**common)
+                cached = create_cached_gemini_decisions_client(client=network, dir=directory)
                 client = cached["client"]
             elif config["provider"] == "cloudflare":
                 network = CloudflareDecisionsClient(**common)

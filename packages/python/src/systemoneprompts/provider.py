@@ -21,8 +21,9 @@ from .cloudflare import create_cloudflare_transport
 from .cloudflare_decisions import CloudflareDecisionsClient, CloudflareDecisionsError
 from .cloudflare_dev import create_cached_cloudflare_decisions_client
 from .definition import Definition
-from .dev import create_cached_openai_decisions_client
+from .dev import create_cached_gemini_decisions_client, create_cached_openai_decisions_client
 from .diagnostics import SystemOnePromptsError, diagnostic
+from .gemini_decisions import GEMINI_MODEL, GeminiDecisionsClient, GeminiDecisionsError
 from .model import read_env_model, resolve_model
 from .openai_decisions import OpenAIDecisionsClient, OpenAIDecisionsError
 from .openrouter import openrouter_base_url, openrouter_cache_dir
@@ -33,7 +34,7 @@ class ClientConstruction(TypedDict):
     client: SystemOneClient
     model: str
     cache: CachingFetch | None
-    raw: TypeSafeClient | OpenAIDecisionsClient | CloudflareDecisionsClient
+    raw: TypeSafeClient | OpenAIDecisionsClient | CloudflareDecisionsClient | GeminiDecisionsClient
 
 
 class LiveClientError(SystemOnePromptsError):
@@ -156,8 +157,8 @@ def create_client(
     """
     load_dotenv()
     selected = provider if provider is not None else definition.provider or "typesafe"
-    if selected not in ("typesafe", "openai", "cloudflare", "openrouter"):
-        raise LiveClientError(diagnostic("error", "provider-value", 'provider must be "typesafe", "openai", "cloudflare", or "openrouter"'))
+    if selected not in ("typesafe", "openai", "cloudflare", "gemini", "openrouter"):
+        raise LiveClientError(diagnostic("error", "provider-value", 'provider must be "typesafe", "openai", "cloudflare", "gemini", or "openrouter"'))
     base_url = base_url if base_url is not None else definition.base_url
     if selected == "cloudflare":
         if model is not None and not model.strip():
@@ -174,6 +175,20 @@ def create_client(
             cached_cloudflare = create_cached_cloudflare_decisions_client(client=network, dir=cache_root if cache_root is not None else cache_dir)
             return {"client": cached_cloudflare["client"], "model": resolved, "cache": cached_cloudflare["cache"], "raw": network}
         return {"client": network, "model": resolved, "cache": None, "raw": network}
+    if selected == "gemini":
+        if model is not None and not model.strip():
+            raise LiveClientError(diagnostic("error", "gemini-model", "model must be nonblank"))
+        if cache and cache_fetch is not None:
+            raise LiveClientError(diagnostic("error", "gemini-cache-transport", "Use the dev factory with a raw Gemini client"))
+        resolved = resolve_model(None, definition.model, model, default=GEMINI_MODEL)
+        try:
+            gemini = GeminiDecisionsClient(base_url=base_url, model=resolved, transport=transport, http_client=http_client, environ=env)
+        except GeminiDecisionsError as error:
+            raise LiveClientError(error.diagnostic) from error
+        if cache:
+            cached_gemini = create_cached_gemini_decisions_client(client=gemini, dir=cache_root if cache_root is not None else cache_dir)
+            return {"client": cached_gemini["client"], "model": gemini.default_model, "cache": cached_gemini["cache"], "raw": gemini}
+        return {"client": gemini, "model": gemini.default_model, "cache": None, "raw": gemini}
     if selected == "openai":
         if model is not None and not model.strip():
             raise LiveClientError(diagnostic("error", "openai-model-empty", "model must be nonblank"))

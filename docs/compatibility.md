@@ -64,7 +64,7 @@ Known behavioural divergences from the TypeScript CLI:
 
 ## OpenAI Decisions and reserved provider scalar (2026-10-07)
 
-`provider` is reserved for `"typesafe"`, `"openai"`, `"cloudflare"`, and `"openrouter"`. Definitions that used
+`provider` is reserved for `"typesafe"`, `"openai"`, `"cloudflare"`, `"gemini"`, and `"openrouter"`. Definitions that used
 this scalar for other application metadata must move that value into `[data]`.
 Definitions without `provider` retain identical generated output. Selected
 providers appear only in generated `meta.provider`; questions, assertions, and
@@ -91,10 +91,20 @@ dev factories as well as both concrete REST clients.
 
 The [Decisions guide](https://developers.openai.com/api/docs/guides/decisions)
 and [API reference](https://developers.openai.com/api/reference/resources/decisions/methods/create)
-were checked on 2026-10-07. The reference lists text field length constraints,
-but does not establish upper question, option, or level counts. The adapter
-never truncates or splits requests at guessed limits; the server validates its
-remaining limits. Probabilities require application-specific calibration.
+were rechecked on 2026-12-16. Direct OpenAI preflight now rejects more
+than 400 questions (`openai-question-limit`) or more than ten Score levels
+(`openai-score-max-levels`). The definition contract is unchanged.
+
+## Gemini Decision 2 and Clef 2 (2026-12-16)
+
+The [Gemini Decisions API](https://aistudio.google.com/docs/decisions-api)
+uses a shared input and questions keyed by ID. The new `gemini` provider
+translates native text and JSON, preserves score rubrics, and uses a separate
+cache scope. [Clef 2](https://developers.cloudflare.com/workers-ai/models/clef-2/)
+adds `clef-2` and `@cf/cloudflare/clef-2` to the existing Cloudflare provider.
+Both aliases select the same cache records. The prior `clef` default and existing
+provider caches are unchanged. See the [provider contract](SPEC.md#providers)
+for request limits and the [live test guide](provider-live-validation.md#direct-decisions-checks) for reproduction steps.
 
 ## Cloudflare Clef and Clef Flash (2026-10-07)
 

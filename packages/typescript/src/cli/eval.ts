@@ -60,7 +60,7 @@ export async function runEval(
 ): Promise<void> {
   if (!file || !options.cases) {
     fail(
-      "systemoneprompts eval <file> --cases cases.jsonl [--cache] [--sweep factor] [--report out.json] [--base-url url] [--model name] [--provider typesafe|openai|cloudflare|openrouter]",
+      "systemoneprompts eval <file> --cases cases.jsonl [--cache] [--sweep factor] [--report out.json] [--base-url url] [--model name] [--provider typesafe|openai|cloudflare|gemini|openrouter]",
     );
   }
   if (

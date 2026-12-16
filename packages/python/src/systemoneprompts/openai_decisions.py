@@ -80,6 +80,8 @@ def _encode(state: Any, questions: Any, model: str) -> tuple[dict[str, Any], lis
     if any(q.get("type") == "box" for q in questions.values()):
         _incompatible("images-compatibility", "Box and images require native TypeSafe")
     ids = list(questions)
+    if len(ids) > 400:
+        _incompatible("openai-question-limit", "at most 400 questions are supported")
     wire = []
     for i, identifier in enumerate(ids):
         question = questions[identifier]
@@ -113,6 +115,8 @@ def _encode(state: Any, questions: Any, model: str) -> tuple[dict[str, Any], lis
                 for k, v in criteria.items()
             ]
         else:
+            if len(criteria) > 10:
+                _incompatible("openai-score-max-levels", f"question {identifier} allows at most 10 levels")
             item["type"] = "score"
             item["levels"] = [
                 {"label": str(i), **({} if v is None else {"description": _render(v)})}

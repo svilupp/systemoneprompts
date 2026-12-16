@@ -69,6 +69,11 @@ export {
   loadPackagedAssets,
 } from "./file-assets.js";
 export {
+  GeminiDecisionsClient,
+  type GeminiDecisionsClientOptions,
+  GeminiDecisionsError,
+} from "./gemini-decisions.js";
+export {
   emitGenerated,
   type GenerateOptions,
   generate,

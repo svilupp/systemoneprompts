@@ -14,6 +14,7 @@ from typing import Any, TypedDict
 
 from .cache import CacheMode, CachingFetch, FetchResponse, create_caching_fetch
 from .cloudflare_dev import cloudflare_cache_dir, create_cached_cloudflare_decisions_client
+from .gemini_dev import create_cached_gemini_decisions_client, gemini_cache_dir
 from .json_values import js_json_dumps, parse_json
 from .openai_decisions import (
     OpenAIDecisionsClient,
@@ -123,6 +124,7 @@ def create_cached_openai_decisions_client(
 __all__ = ["create_cached_openai_decisions_client", "openai_cache_dir"]
 
 
+__all__ += ["create_cached_gemini_decisions_client", "gemini_cache_dir"]
 __all__ += ["create_cached_cloudflare_decisions_client", "cloudflare_cache_dir"]
 
 

@@ -371,3 +371,19 @@ def test_taxonomy_accepts_either_rest_client():
             assert paths[0]["probability"] == 0.8
         finally:
             client.close()
+
+
+def test_openai_batch_and_score_limits():
+    calls = []
+    client = OpenAIDecisionsClient(transport=httpx2.MockTransport(lambda r: calls.append(r)))
+    try:
+        for questions, code in (
+            ({str(i): {"type": "noul", "instructions": "OK?"} for i in range(401)}, "openai-question-limit"),
+            ({"q": {"type": "score", "criteria": ["more"] * 11}}, "openai-score-max-levels"),
+        ):
+            with pytest.raises(OpenAIDecisionsError) as caught:
+                asyncio.run(client.system_one(state="Hi", questions=questions))
+            assert caught.value.code == code
+        assert not calls
+    finally:
+        client.close()

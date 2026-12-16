@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PROVIDER_SMOKE = """
 import asyncio
 import httpx2
-from systemoneprompts import OpenAIDecisionsClient, CloudflareDecisionsClient, create_factor_evaluator
+from systemoneprompts import OpenAIDecisionsClient, GeminiDecisionsClient, CloudflareDecisionsClient, create_factor_evaluator
 from systemoneprompts.client import TypeSafeClient
 for cls in (TypeSafeClient, OpenAIDecisionsClient):
     def handle(request):
@@ -31,45 +31,40 @@ for cls in (TypeSafeClient, OpenAIDecisionsClient):
     finally:
         client.close()
 import tempfile
-from systemoneprompts.dev import create_cached_openai_decisions_client, create_cached_cloudflare_decisions_client
-with tempfile.TemporaryDirectory() as directory:
-    calls = []
-    def cached_handle(request):
-        calls.append(request)
-        return httpx2.Response(200, json={"model": "mock", "usage": {"input_tokens": 1, "output_tokens": 0}, "answers": [{"name": "q0", "type": "predicate", "probability": 0.9}]})
-    raw = OpenAIDecisionsClient(api_key="consumer-test", transport=httpx2.MockTransport(cached_handle))
-    cached = create_cached_openai_decisions_client(client=raw, dir=directory)
-    async def check():
-        request = {"state": "ok", "questions": {"ok": {"type": "noul", "instructions": "OK?"}}}
-        await cached["client"].system_one(**request)
-        hit = await cached["client"].system_one(**request)
-        assert hit["usage"] == {"input_tokens": 0, "output_tokens": 0}
-        assert len(calls) == 1
-    try:
-        asyncio.run(check())
-    finally:
-        cached["client"].close()
-        raw.close()
+from systemoneprompts.dev import create_cached_openai_decisions_client, create_cached_gemini_decisions_client, create_cached_cloudflare_decisions_client
+async def check_cache(client, calls):
+    request = {"state": "ok", "questions": {"ok": {"type": "noul", "instructions": "OK?"}}}
+    await client.system_one(**request)
+    hit = await client.system_one(**request)
+    assert hit["answers"]["ok"]["noul"] == 0.9
+    assert hit["usage"] == {"input_tokens": 0, "output_tokens": 0}
+    assert len(calls) == 1
 
-with tempfile.TemporaryDirectory() as directory:
-    calls = []
-    def cached_handle(request):
-        calls.append(request)
-        return httpx2.Response(200, json={"model": "mock", "usage": {"input_tokens": 1, "output_tokens": 0}, "answers": {"q0": {"type": "noul", "noul": 0.9}}})
-    raw = CloudflareDecisionsClient(api_key="consumer-test", account_id="consumer-account", transport=httpx2.MockTransport(cached_handle))
-    cached = create_cached_cloudflare_decisions_client(client=raw, dir=directory)
-    async def check():
-        request = {"state": "ok", "questions": {"ok": {"type": "noul", "instructions": "OK?"}}}
-        await cached["client"].system_one(**request)
-        hit = await cached["client"].system_one(**request)
-        assert hit["usage"] == {"input_tokens": 0, "output_tokens": 0}
-        assert len(calls) == 1
-    try:
-        asyncio.run(check())
-    finally:
-        cached["client"].close()
-        raw.close()
-
+for cls, factory, options in (
+    (OpenAIDecisionsClient, create_cached_openai_decisions_client, {}),
+    (CloudflareDecisionsClient, create_cached_cloudflare_decisions_client, {"model":"clef-2", "account_id":"consumer-account"}),
+    (GeminiDecisionsClient, create_cached_gemini_decisions_client, {}),
+):
+    with tempfile.TemporaryDirectory() as directory:
+        calls = []
+        def cached_handle(request):
+            calls.append(request)
+            if cls is CloudflareDecisionsClient:
+                assert request.url.path.endswith("/@cf/cloudflare/clef-2")
+            answers = {"q0": {"type":"noul", "noul":0.9}}
+            if cls is GeminiDecisionsClient:
+                assert request.url.path == "/v1beta/decisions"
+                return httpx2.Response(200, json={"usage":{"total_input_tokens":1, "total_output_tokens":0}, "answers":answers})
+            if cls is OpenAIDecisionsClient:
+                answers = [{"name":"q0", "type":"predicate", "probability":0.9}]
+            return httpx2.Response(200, json={"model":"mock", "usage":{"input_tokens":1, "output_tokens":0}, "answers":answers})
+        raw = cls(api_key="consumer-test", transport=httpx2.MockTransport(cached_handle), **options)
+        cached = factory(client=raw, dir=directory)
+        try:
+            asyncio.run(check_cache(cached["client"], calls))
+        finally:
+            cached["client"].close()
+            raw.close()
 """
 
 

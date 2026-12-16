@@ -1,6 +1,6 @@
 # systemoneprompts definition contract
 
-Package version: `0.3.0` for TypeScript and Python. Contract version: `v1`.
+Package version: `0.4.0` for TypeScript and Python. Contract version: `v1`.
 Package versions and author-owned TOML `version` metadata are independent of
 the contract version.
 
@@ -10,9 +10,9 @@ rules below. Package-specific APIs may be idiomatic, but the parsed questions,
 state guarantees, factor truth tables, diagnostics, and generated artifacts
 must preserve the same behavior.
 
-## Providers in 0.2.0
+## Providers
 
-TOML `provider` and CLI `--provider` select one of four backends:
+TOML `provider` and CLI `--provider` select one of five backends.
 
 - `typesafe`: `TypeSafeClient`, native TypeSafe API, `TYPESAFE_API_KEY`.
   The base URL is `https://api.typesafe.ai` (`TYPESAFE_BASE_URL` overrides it).
@@ -21,13 +21,16 @@ TOML `provider` and CLI `--provider` select one of four backends:
 - `openai`: `OpenAIDecisionsClient`, direct OpenAI Decisions API,
   `OPENAI_API_KEY`, default model `gpt-6-luna`.
   The base URL is `https://api.openai.com/v1` (`OPENAI_BASE_URL` overrides it).
+- `gemini`: `GeminiDecisionsClient`, Gemini Developer API,
+  `GEMINI_API_KEY` or `GOOGLE_API_KEY`, default model `gemini-decision-2`.
+  The base URL is `https://generativelanguage.googleapis.com/v1beta` (`GEMINI_BASE_URL` overrides it).
 - `openrouter`: `TypeSafeClient` with explicit OpenRouter mode,
   `OPENROUTER_API_KEY`, default model `~typesafe/jev-latest`.
   The base URL is `https://openrouter.ai/api/alpha` (`OPENROUTER_BASE_URL` overrides it).
   `openai/gpt-6-luna-decisions` uses the same native wire format on this route.
 - `cloudflare`: `CloudflareDecisionsClient`, Cloudflare Workers AI,
   `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, default model `clef`.
-  `clef-flash` and both full catalog IDs are supported.
+  `clef-2`, `clef-flash`, and all three full catalog IDs are supported.
   The run base URL is `https://api.cloudflare.com/client/v4/accounts/<account>/ai/run`.
 
 Selection is CLI > TOML > `typesafe`. An explicit model pin survives provider
@@ -46,7 +49,7 @@ A definition is a TOML document with optional scalar metadata (`title`,
 tables: `[requires]`, `[questions]`, `[factors]`, optional `[assets]`, and optional `[data]`. Unknown top-level tables
 produce warnings and are not silently interpreted. `model` is an optional
 non-empty string; a blank model is an error. `provider` is optional and must be
-exactly `"typesafe"`, `"openai"`, `"cloudflare"`, or `"openrouter"`; invalid values produce a positioned
+exactly `"typesafe"`, `"openai"`, `"cloudflare"`, `"gemini"`, or `"openrouter"`; invalid values produce a positioned
 `provider-value` error. The parser exposes `Definition.provider` and preserves
 valid selection in `meta.provider`. Omitting it preserves existing behavior.
 
@@ -186,7 +189,7 @@ and expanded requests still apply; local checks cannot predict re-encoded size.
 Images and Box require explicit `TypeSafe-Danger-Zone-Images: true`; the CLI flag
 is `--experimental-images`. CLI `--assets <json>` and eval case `assets` carry
 runtime binding maps (logical IDs for declared slots, raw native keys otherwise). Only native TypeSafe supports these features in this
-integration. OpenAI, OpenRouter, Cloudflare Decisions, and legacy Cloudflare/Jev
+integration. OpenAI, Gemini, OpenRouter, Cloudflare Decisions, and legacy Cloudflare/Jev
 reject them before transport or cache lookup. Images work on Jev 1.13 and 1.14;
 Box requires Jev 1.14. No image output is introduced.
 
@@ -276,7 +279,8 @@ Backticks remain literal and `[data]` is never sent automatically. Noul outcome
 criteria append `\nOutcome criteria (JSON): <canonical criteria>` to instructions.
 Empty instructions use `Evaluate the supplied evidence against the criteria.`;
 a Noul without instructions or nonempty outcome criteria fails locally.
-Choice requires at least two alternatives for OpenAI; native TypeSafe permits one.
+Direct OpenAI allows 1–400 questions, 2–255 Choice alternatives and 2–10 Score
+levels. Requests outside these ranges fail before transport or cache lookup.
 
 Transport names are opaque and mapped back to literal application IDs. Normalized
 answers preserve reported probabilities, confidence, fractional Score values,
@@ -321,13 +325,45 @@ Read-only misses are terminal `CacheMissError`s. Passing a bare caching transpor
 as the client's raw network injection fails locally with `openai-cache-transport`;
 use the dev factory to preserve adapter ordering.
 
+## Gemini Decisions
+
+`GeminiDecisionsClient` calls `POST /v1beta/decisions` with `x-goog-api-key`.
+The constructor key takes precedence over `GEMINI_API_KEY`, then `GOOGLE_API_KEY`.
+The default model is `gemini-decision-2`. Explicit model pins survive provider
+selection. A base URL may include the final `/decisions` segment.
+
+Text state passes through as `input`. Other state, structured instructions and
+structured criteria become canonical JSON text. Question IDs are replaced with
+`q0`, `q1`, etc. and restored after validation. Noul criteria use
+`true_description` and `false_description`. A Noul requires instructions or
+outcome criteria. Empty instructions receive the same fallback as Cloudflare.
+Choice labels are preserved. Null Choice descriptions become empty strings.
+Calls accept 1–1,000 questions, 2–255 Choice options, and 2–255 nonempty Score
+descriptions. Choice labels must contain 1–128 characters, without control
+characters, surrounding spaces, or whitespace other than internal ASCII spaces.
+
+Gemini reports `usage.total_input_tokens` and `usage.total_output_tokens`. The
+adapter exposes those counts as `input_tokens` and `output_tokens` and returns the
+requested model because the API omits a model ID. Score legends are checked
+against the text sent and restored to their original types. Probabilities and
+confidence are preserved. Blocked, incomplete, and malformed responses raise
+`GeminiDecisionsError` before any cache writes. Transport timeouts and retries
+follow the Cloudflare client defaults.
+
+Use `createCachedGeminiDecisionsClient` or `create_cached_gemini_decisions_client`
+from the development module. The same cache is available with `--cache`.
+Records use `providers/gemini-decisions/v1/<sha256-base-url>/cache/` under the
+selected root. Model IDs participate in record keys. Cache management uses
+`--provider gemini` with the same endpoint. Close Python cached and network
+clients separately.
+
 ## Cloudflare Decisions
 
-`CloudflareDecisionsClient` implements the System One contract for Clef and Clef
-Flash. CLI selection is `--provider` > TOML `provider` > TypeSafe. The explicit
+`CloudflareDecisionsClient` implements the System One contract for Clef, Clef 2,
+and Clef Flash. CLI selection is `--provider` > TOML `provider` > TypeSafe. The explicit
 `cloudflare` provider defaults to `clef`; TOML model and `--model` override it.
-`clef`, `clef-flash`, `@cf/cloudflare/clef`, and `@cf/cloudflare/clef-flash` are
-accepted; catalog aliases normalize to short model names. Other models fail
+`clef`, `clef-2`, and `clef-flash` accept the optional `@cf/cloudflare/` prefix.
+Catalog aliases normalize to short model names. Other models fail
 locally. Native TypeSafe, OpenRouter, and OpenAI environment settings have no effect.
 Existing `TypeSafeClient` Cloudflare/Jev mode is unchanged.
 
@@ -368,7 +404,7 @@ Default records use
 `.systemoneprompts/providers/cloudflare-decisions/v1/<sha256-run-base-url>/cache/`.
 A factory `dir` or CLI `--cache-root` replaces the root. Trailing base-URL slashes
 normalize away; credentials never enter scope hashes. Account endpoints are isolated.
-Canonical model aliases share cache keys; Clef and Clef Flash do not. Native Jev,
+Aliases share cache keys within each Clef model. Native Jev,
 legacy Cloudflare/Jev, and OpenAI scopes are unchanged. Both languages share record
 bytes and read each other's records. All-hit usage is zero; partial usage is live-only.
 `cache stats --provider cloudflare` and `cache clear --provider cloudflare` use the same scope resolver,
@@ -410,8 +446,8 @@ CLI URL > TOML URL > provider environment URL > provider default. Credentials
 stay outside TOML. `base_url` must be a nonblank HTTP(S) URL without credentials,
 query, or fragment; invalid values produce positioned `base-url` diagnostics.
 The parsed fields are `Definition.baseURL` / `Definition.base_url`.
-OpenRouter uses `OPENROUTER_BASE_URL`; direct OpenAI uses `OPENAI_BASE_URL`;
-native TypeSafe keeps `TYPESAFE_BASE_URL`. Cloudflare uses constructor/TOML/CLI
+OpenRouter uses `OPENROUTER_BASE_URL`, Gemini uses `GEMINI_BASE_URL`, and direct OpenAI uses `OPENAI_BASE_URL`.
+Native TypeSafe keeps `TYPESAFE_BASE_URL`. Cloudflare uses constructor/TOML/CLI
 URLs. Endpoint overrides do not select a provider or change its wire format.
 OpenRouter accepts a base ending in `/decisions`, strips that suffix once, and
 trims whitespace and trailing slashes. Supply `/api/alpha`, not `/api/v1`.

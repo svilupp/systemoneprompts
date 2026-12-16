@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.0 - 2026-12-16
+
+### Added
+
+- Run Gemini Decision 2 with `GeminiDecisionsClient` or `--provider gemini`.
+  The adapter preserves question IDs and structured Score legends, and supports
+  per-question caching. Set `GEMINI_API_KEY` or `GOOGLE_API_KEY`.
+- Select Cloudflare Clef 2 with `--provider cloudflare --model clef-2`.
+  The full ID `@cf/cloudflare/clef-2` shares the same cache entries.
+  The Cloudflare default remains `clef`.
+
+### Changed
+
+- Direct OpenAI Decisions rejects requests above 400 questions or 10 Score
+  levels before cache lookup or network I/O.
+
 ## 0.3.0 - 2026-10-18
 
 - Add experimental native PNG/JPEG image assets and typed Box questions and answers.

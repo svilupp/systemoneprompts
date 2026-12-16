@@ -315,6 +315,7 @@ def clear_cache(directory: str | None = None, *, root: str | None = None) -> Non
             ("providers", "openrouter-decisions", "v1"),
             ("providers", "openai-decisions", "v1"),
             ("providers", "cloudflare-decisions", "v1"),
+            ("providers", "gemini-decisions", "v1"),
         )
         and len(path.parts[-2]) == 64
         and all(c in "0123456789abcdef" for c in path.parts[-2])

@@ -189,6 +189,11 @@ def test_cache(tmp_path, capsys):
             await readonly["client"].system_one(**request)
         await made["client"].system_one(**request)
         assert len(calls[3]["questions"]) == 1
+        await made["client"].system_one(**request, model="@cf/cloudflare/clef-2")
+        assert calls[4]["model"] == "clef-2"
+        hit = await made["client"].system_one(**request, model="clef-2")
+        assert hit["usage"]["input_tokens"] == 0
+        assert len(calls) == 5
 
     try:
         asyncio.run(run())
@@ -205,7 +210,7 @@ def test_cache(tmp_path, capsys):
             )
             == 0
         )
-        assert "entries  6" in capsys.readouterr().out
+        assert "entries  9" in capsys.readouterr().out
         assert (
             _cache(
                 "clear", provider="cloudflare", cache_root=str(tmp_path), base_url=network.base_url

@@ -6,9 +6,10 @@ Set the credentials for each provider you want to exercise:
 | Provider | Credentials | Models checked |
 | --- | --- | --- |
 | Native TypeSafe | `TYPESAFE_API_KEY` | `jev-latest`, `jev-1.13.0` |
+| Gemini Decisions | `GEMINI_API_KEY` or `GOOGLE_API_KEY` | `gemini-decision-2` |
 | Direct OpenAI | `OPENAI_API_KEY` | `gpt-6-luna` |
 | OpenRouter | `OPENROUTER_API_KEY` | `~typesafe/jev-latest`, `typesafe/jev-1.13`, `openai/gpt-6-luna-decisions` |
-| Cloudflare Decisions | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | Clef / Clef Flash, short and full catalog aliases |
+| Cloudflare Decisions | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | Clef / Clef 2 / Clef Flash, short and full catalog aliases |
 | Legacy Cloudflare Jev | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | catalog `typesafe/jev` |
 
 ## Full matrix
@@ -41,15 +42,14 @@ All-hit requests must preserve answers and report zero token usage. Temporary
 cache directories are removed after each variation. This checks transport and
 configuration; it does not measure model accuracy.
 
-Use repeatable `--variation environment|explicit|text|cli|stdin` options to rerun
-only selected cases. The complete matrix contains 110 checks and normally makes
-110 small network requests when every credential is available.
+The default matrix contains 140 checks across both languages. Repeat
+`--model ID` and `--variation` to select cases. The
+[direct Decisions checks](../../../docs/provider-live-validation.md#direct-decisions-checks)
+also cover JSON state with structured Score criteria. Keep reports outside the repository.
 
-This checkout stores a Workers AI bearer token under the local name
-`CLOUDFLARE_API_KEY`. The clients require `CLOUDFLARE_API_TOKEN`. Add
-`--cloudflare-token-alias` to the runner only when that local value is a bearer
-token; global Cloudflare API keys are not supported. The runner maps the alias
-in child environments and leaves `.env` unchanged.
+Use `CLOUDFLARE_API_TOKEN` for a Workers AI bearer token. The matrix accepts
+`--cloudflare-token-alias` if the token is stored in `CLOUDFLARE_API_KEY`.
+Global Cloudflare API keys are unsupported.
 
 ## Package smoke suite
 
@@ -60,5 +60,5 @@ load only the current directory's `.env`; the matrix handles root `.env` loading
 sh scripts/run-quiet.sh "Live smoke" -- bun run test:live
 ```
 
-The smoke suite covers native Jev, direct OpenAI, and both Clef models. Use the
+The smoke suite covers native Jev, direct OpenAI, Gemini Decision 2, and all three Clef models. Use the
 full matrix for OpenRouter, explicit URLs, stdin, aliases, and CLI cache management.
