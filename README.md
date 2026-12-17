@@ -156,6 +156,15 @@ OpenRouter models use the native question format, including Luna. The direct
 `OpenAIDecisionsClient` retains its OpenAI format and accepts `OPENAI_BASE_URL`.
 See the [OpenRouter Decisions reference](https://openrouter.ai/docs/api/api-reference/alphadecisions/submit-a-decisions-request).
 
+## 0.5.0 release record
+
+Both packages add ordered model fallback with a root `[cascade]` table and
+`CascadeClient`. Each entry pairs a `provider` with an optional exact `model`.
+Existing `[provider]` cascade lists and generated plans keep working. Upgrade
+readers before adopting `[cascade]`. Unpinned native TypeSafe calls now
+request `jev-1.16.0` instead of `jev-latest`. See [Model cascades](#model-cascades)
+and the [compatibility notes](docs/compatibility.md).
+
 ## 0.4.0 release record
 
 Both packages add Gemini Decision 2 and Cloudflare Clef 2. Direct OpenAI

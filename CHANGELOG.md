@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.5.0 - 2026-12-17
+
+### Added
+
+- Ordered model fallback with a root `[cascade]` table. Each `models` entry
+  names a `provider` and an optional exact `model`; omit `model` for that
+  provider's default. A model ID never selects a provider. Inline arrays,
+  `[[cascade.models]]` and dotted keys are equivalent.
+- `CascadeClient` in both packages runs a generated plan or a
+  `{ models, timeoutMs }` literal (`timeout_ms` in Python). The first valid
+  response wins. Timeouts, network failures and HTTP 408, 429 and 5xx move to
+  the next entry; other errors stop the call.
+- `timeout_ms` bounds each attempt (default 10000 ms) with no inner retries.
+  Every failed attempt logs a redacted `cascade.attempt_failed` ERROR event.
+  Results, `run --json`, `CascadeError` and eval reports carry a `call_id` and
+  ordered attempt history.
+
+### Changed
+
+- Native TypeSafe calls without a model pin, including unpinned `typesafe`
+  cascade entries, request `jev-1.16.0` instead of `jev-latest`. TOML `model`,
+  `--model`, `TYPESAFE_MODEL` and `TYPESAFE_DEFAULT_MODEL` still override it.
+  Pin `jev-latest` to keep following the alias.
+- The root `cascade` key is reserved. Scalar `cascade` metadata is now a
+  `cascade-entry` error. A root `[cascade]` cannot be combined with root
+  `provider`, `model` or `base_url`, or CLI routing flags (`cascade-conflict`).
+- Cascades accept text and JSON only: assets, Box and the development cache
+  are rejected (`cascade-unsupported`).
+
+### Compatibility
+
+- `[provider]` tables with `cascade = [{ name = "...", model = "..." }]` keep
+  working and normalize to the same generated plan. In either list, `name` is
+  the provider when `provider` is absent and an alias for `model` when
+  `provider` is present. `provider`, `name` and `model` together are rejected.
+- Generated `providerPlan` / `provider_plan` keep their `cascade` of
+  `{ name, model }` entries, so existing consumers compile unchanged.
+- Upgrade every reader before adopting `[cascade]`. 0.4.0 warns about the
+  unknown table and calls the default provider instead.
+
 ## 0.4.0 - 2026-12-16
 
 ### Added
