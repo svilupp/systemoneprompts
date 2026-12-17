@@ -1,3 +1,4 @@
+import type { CascadeClient, CascadeResult } from "../cascade.js";
 import type { Assets, Questions, SystemOneResult } from "../native.js";
 import { positiveInteger } from "./options.js";
 
@@ -47,6 +48,14 @@ export type RunManyOptions<Q extends Questions> =
  * Pass shared `questions` + `states`, or per-item `{ state, questions }`.
  * Results keep input order; a failed call yields its `Error` instead of aborting the batch.
  */
+export function runMany<Q extends Questions>(
+  client: CascadeClient,
+  opts: RunManyOptions<Q>,
+): Promise<Array<CascadeResult<Q> | Error>>;
+export function runMany<Q extends Questions>(
+  client: SystemOneClient,
+  opts: RunManyOptions<Q>,
+): Promise<Array<SystemOneResult<Q> | Error>>;
 export async function runMany<Q extends Questions>(
   client: SystemOneClient,
   opts: RunManyOptions<Q>,

@@ -1,0 +1,86 @@
+{
+  "questions_toml": "\n[questions.urgent]\ntype = \"noul\"\ninstructions = \"Is this ticket urgent?\"\n",
+  "definitions": [
+    {
+      "id": "ordered",
+      "toml": "[provider]\ntimeout_ms = 1000\ncascade = [{name='openai', model='gpt-6-luna'}, {name='gemini', model='gemini-decision-2'}, {name='cloudflare', model='clef-2'}]\n",
+      "plan": {
+        "timeout_ms": 1000,
+        "cascade": [
+          {"name": "openai", "model": "gpt-6-luna"},
+          {"name": "gemini", "model": "gemini-decision-2"},
+          {"name": "cloudflare", "model": "clef-2"}
+        ]
+      }
+    },
+    {
+      "id": "single-default",
+      "toml": "provider = {cascade = [{name='typesafe'}]}\n",
+      "plan": {"timeout_ms": 10000, "cascade": [{"name": "typesafe"}]}
+    },
+    {
+      "id": "same-provider",
+      "toml": "[provider]\ntimeout_ms = 1.0\n[[provider.cascade]]\nname = 'openrouter'\nmodel = ' a '\n[[provider.cascade]]\nname = 'openrouter'\nmodel = 'b'\n",
+      "plan": {"timeout_ms": 1, "cascade": [{"name": "openrouter", "model": "a"}, {"name": "openrouter", "model": "b"}]}
+    },
+    {"id": "empty-table", "toml": "[provider]\n", "code": "provider-value", "line": 1},
+    {"id": "empty-inline", "toml": "provider = {}\n", "code": "provider-value", "line": 1},
+    {"id": "timeout-only", "toml": "[provider]\ntimeout_ms = 20\n", "code": "provider-value", "line": 1},
+    {"id": "array-provider", "toml": "provider = ['typesafe']\n", "code": "provider-value", "line": 1},
+    {"id": "empty-list", "toml": "[provider]\ncascade = []\n", "code": "cascade-entry", "line": 2},
+    {"id": "list-of-strings", "toml": "[provider]\ncascade = ['openai']\n", "code": "cascade-entry", "line": 2, "entry": 1},
+    {"id": "unknown-provider", "toml": "[[provider.cascade]]\nname = 'openai'\n[[provider.cascade]]\nname = 'unknown'\n", "code": "cascade-entry", "line": 3, "entry": 2},
+    {"id": "entry-timeout", "toml": "[provider]\ncascade = [{name='openai'}, {name='gemini', timeout_ms=10}]\n", "code": "cascade-entry", "line": 2, "entry": 2},
+    {"id": "nested-cascade", "toml": "[provider]\ncascade = [{name='typesafe', cascade=[{name='openai'}]}]\n", "code": "cascade-entry", "line": 2, "entry": 1},
+    {"id": "blank-model", "toml": "[provider]\ncascade = [{name='typesafe', model=' '}]\n", "code": "cascade-entry", "line": 2, "entry": 1},
+    {"id": "entry-url", "toml": "[provider]\ncascade = [{name='openai', base_url='http://example.invalid'}]\n", "code": "cascade-entry", "line": 2, "entry": 1},
+    {"id": "boolean", "toml": "[provider]\ncascade = [{name='openai'}]\ntimeout_ms=true\n", "code": "cascade-timeout", "line": 3},
+    {"id": "fractional", "toml": "[provider]\ntimeout_ms=0.25\ncascade = [{name='openai'}]\n", "code": "cascade-timeout", "line": 2},
+    {"id": "zero", "toml": "provider.timeout_ms=0\nprovider.cascade=[{name='openai'}]\n", "code": "cascade-timeout", "line": 1},
+    {"id": "infinity", "toml": "[provider]\ntimeout_ms=inf\ncascade = [{name='openai'}]\n", "code": "cascade-timeout", "line": 2},
+    {"id": "too-large", "toml": "[provider]\ntimeout_ms=2147483648\ncascade = [{name='openai'}]\n", "code": "cascade-timeout", "line": 2},
+    {"id": "unsafe-integer", "toml": "[provider]\ntimeout_ms=9007199254740992\ncascade = [{name='openai'}]\n", "code": "cascade-timeout", "line": 2},
+    {"id": "unknown-field", "toml": "[provider]\ncascade = [{name='openai'}]\napi_key='secret-canary'\n", "code": "cascade-entry", "line": 3},
+    {"id": "root-model", "toml": "model='pinned'\n[provider]\ncascade = [{name='openai'}]\n", "code": "cascade-conflict", "line": 1},
+    {"id": "root-url", "toml": "base_url='http://example.invalid'\n[provider]\ncascade = [{name='openai'}]\n", "code": "cascade-conflict", "line": 1},
+    {"id": "assets", "toml": "[provider]\ncascade = [{name='typesafe'}]\n[assets.screenshot]\nruntime=true\n", "code": "cascade-unsupported", "line": 3},
+    {"id": "box", "toml": "[provider]\ncascade = [{name='typesafe'}]\n[questions.target]\ntype='box'\ninstructions='Find it'\n", "code": "cascade-unsupported", "line": 3},
+    {"id": "asset-reference", "toml": "[provider]\ncascade = [{name='typesafe'}]\n[questions.target]\ntype='noul'\ninstructions='<asset:screenshot>'\n", "code": "cascade-unsupported", "line": 5}
+  ],
+  "cutover": {
+    "state": {"message": "A support ticket"},
+    "questions": {"urgent": {"type": "noul", "instructions": "Is this ticket urgent?"}},
+    "events": [
+      {"status": 503, "elapsed_ms": 80, "body": {"error": "body-secret-canary"}},
+      {"status": 200, "elapsed_ms": 1000, "body": {"late": true}},
+      {"status": 200, "elapsed_ms": 120, "body": {
+        "model": "clef-2",
+        "answers": {"q0": {"type": "noul", "noul": 0.1}},
+        "usage": {"input_tokens": 7, "output_tokens": 1}
+      }}
+    ],
+    "logs": [
+      {"index": 1, "provider": "openai", "requested_model": "gpt-6-luna", "elapsed_ms": 80, "outcome": "failed", "reason": "http", "status": 503, "level": "ERROR", "event": "cascade.attempt_failed", "timeout_ms": 1000, "will_advance": true},
+      {"index": 2, "provider": "gemini", "requested_model": "gemini-decision-2", "elapsed_ms": 1000, "outcome": "failed", "reason": "timeout", "level": "ERROR", "event": "cascade.attempt_failed", "timeout_ms": 1000, "will_advance": true}
+    ],
+    "result": {
+      "model": "clef-2",
+      "answers": {"urgent": {"type": "noul", "noul": 0.1}},
+      "usage": {"input_tokens": 7, "output_tokens": 1},
+      "attempts": [
+        {"index": 1, "provider": "openai", "requested_model": "gpt-6-luna", "elapsed_ms": 80, "outcome": "failed", "reason": "http", "status": 503},
+        {"index": 2, "provider": "gemini", "requested_model": "gemini-decision-2", "elapsed_ms": 1000, "outcome": "failed", "reason": "timeout"},
+        {"index": 3, "provider": "cloudflare", "requested_model": "clef-2", "elapsed_ms": 120, "outcome": "success", "reported_model": "clef-2"}
+      ]
+    }
+  },
+  "statuses": [
+    {"status": 307, "advance": false},
+    {"status": 401, "advance": false},
+    {"status": 403, "advance": false},
+    {"status": 408, "advance": true},
+    {"status": 429, "advance": true},
+    {"status": 503, "advance": true},
+    {"status": 599, "advance": true}
+  ]
+}

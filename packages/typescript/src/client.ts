@@ -6,6 +6,7 @@ import {
   isCachingFetch,
   isCloudflareFetch,
 } from "./cloudflare.js";
+import { DecisionsError, validateNormalizedDecisionsResult } from "./decisions-codec.js";
 import { isPlainObject } from "./json.js";
 import { DEFAULT_MODEL } from "./model.js";
 import type { Fetch, Questions, SystemOneRequest, SystemOneResult } from "./native.js";
@@ -72,6 +73,9 @@ export class TypeSafeTimeoutError extends TypeSafeClientError {
   }
 }
 
+/** Native routing and strict response validation for text-only cascade entries. */
+export const cascadeNative = Symbol("cascadeNative");
+
 export interface TypeSafeClientOptions {
   /** OpenRouter uses native questions at /alpha/decisions, including OpenAI decision models. */
   provider?: "typesafe" | "openrouter";
@@ -84,6 +88,7 @@ export interface TypeSafeClientOptions {
    * When set, requests go to Workers AI `/client/v4/accounts/{id}/ai/run` and `apiKey` is a Cloudflare token.
    */
   cloudflareAccountId?: string;
+  [cascadeNative]?: true;
   /** Falls back to `TYPESAFE_DEFAULT_MODEL`, then `jev-latest`. */
   defaultModel?: string;
   /** Inject fetch for tests, cache, or a wrapper with its own timeouts. */
@@ -96,10 +101,14 @@ export interface TypeSafeClientOptions {
   maxRetries?: number;
 }
 
+/** Per-attempt transport policy, used by the cascade without modifying the shared client. */
+export const attemptFetch = Symbol("attemptFetch");
+
 export interface SystemOneCallOptions {
   signal?: AbortSignal;
   timeout?: number;
   headers?: Record<string, string>;
+  [attemptFetch]?: (fetch: Fetch) => Fetch;
 }
 
 /**
@@ -118,15 +127,18 @@ export class TypeSafeClient {
   readonly cloudflareAccountId: string | undefined;
   readonly provider: "typesafe" | "openrouter";
   readonly #apiKey: string;
+  readonly #cascadeNative: boolean;
 
   constructor(options: TypeSafeClientOptions = {}) {
+    this.#cascadeNative = options[cascadeNative] === true;
     this.provider = options.provider ?? "typesafe";
     const router = this.provider === "openrouter";
     if (router && options.cloudflareAccountId)
       throw new TypeSafeClientError("OpenRouter cannot be combined with cloudflareAccountId");
-    const cloudflareAccountId = router
-      ? undefined
-      : (trimEnv(options.cloudflareAccountId) ?? trimEnv(process.env.CLOUDFLARE_ACCOUNT_ID));
+    const cloudflareAccountId =
+      router || this.#cascadeNative
+        ? undefined
+        : (trimEnv(options.cloudflareAccountId) ?? trimEnv(process.env.CLOUDFLARE_ACCOUNT_ID));
     const envBaseURL = trimEnv(
       router ? process.env.OPENROUTER_BASE_URL : process.env.TYPESAFE_BASE_URL,
     );
@@ -195,6 +207,12 @@ export class TypeSafeClient {
       questions,
       model: request.model ?? this.defaultModel,
     };
+    const path = this.provider === "openrouter" ? "/decisions" : SYSTEM_ONE_PATH;
+    if (this.#cascadeNative) {
+      // The cascade already preflighted the snapshot against its text-only destinations.
+      const raw = await this.#postJson(path, body, options);
+      return validateNormalizedDecisionsResult(raw, questions, DecisionsError);
+    }
     try {
       validateVisionRequest(
         body,
@@ -207,11 +225,7 @@ export class TypeSafeClient {
     const visionQuestions = hasVisionFeatures(body)
       ? (JSON.parse(JSON.stringify(questions)) as Record<string, unknown>)
       : undefined;
-    const parsed = await this.#postJson(
-      this.provider === "openrouter" ? "/decisions" : SYSTEM_ONE_PATH,
-      body,
-      options,
-    );
+    const parsed = await this.#postJson(path, body, options);
     if (visionQuestions !== undefined && !isVisionResponse(parsed, visionQuestions)) {
       throw new TypeSafeClientError("invalid System One response: image/Box contract");
     }
@@ -238,6 +252,7 @@ export class TypeSafeClient {
     }
     Object.assign(headers, owned);
     const payload = JSON.stringify(body);
+    const fetch = options[attemptFetch]?.(this.fetch.bind(this)) ?? this.fetch;
     let lastError: unknown;
 
     for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
@@ -248,6 +263,7 @@ export class TypeSafeClient {
           payload,
           timeout,
           options.signal,
+          fetch,
         );
         const requestId = response.headers.get("x-typesafe-request-id") ?? undefined;
         if (response.ok) return parsed;
@@ -298,19 +314,23 @@ export class TypeSafeClient {
     headers: Record<string, string>,
     body: string,
     timeout: number,
-    signal?: AbortSignal,
+    signal: AbortSignal | undefined,
+    fetch: Fetch,
   ): Promise<{ response: Response; parsed: unknown }> {
     const controller = new AbortController();
-    const abortFromCaller = () => controller.abort(signal?.reason);
-    if (signal?.aborted) abortFromCaller();
-    signal?.addEventListener("abort", abortFromCaller, { once: true });
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
       controller.abort();
     }, timeout);
+    const abortFromCaller = () => {
+      if (this.#cascadeNative) clearTimeout(timer);
+      controller.abort(signal?.reason);
+    };
+    if (signal?.aborted) abortFromCaller();
+    signal?.addEventListener("abort", abortFromCaller, { once: true });
     try {
-      const response = await this.fetch(url, {
+      const response = await fetch.call(this, url, {
         method: "POST",
         headers,
         body,

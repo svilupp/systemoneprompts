@@ -19,7 +19,7 @@
 <p>Package version: <code>0.4.0</code> for TypeScript and Python. Contract version: <code>v1</code>. Package versions and author-owned TOML <code>version</code> metadata are independent of the contract version.</p>
 <p>The TypeScript package is the reference implementation; the Python package is required to match the language-neutral rules below. Package-specific APIs may be idiomatic, but the parsed questions, state guarantees, factor truth tables, diagnostics, and generated artifacts must preserve the same behavior.</p>
 <h2 id="providers">Providers</h2>
-<p>TOML <code>provider</code> and CLI <code>--provider</code> select one of five backends.</p>
+<p>A scalar TOML <code>provider</code> or CLI <code>--provider</code> selects one of five backends. The optional table form orders multiple calls as a <a href="#model-cascades">model cascade</a>.</p>
 <ul>
 <li><code>typesafe</code>: <code>TypeSafeClient</code>, native TypeSafe API, <code>TYPESAFE_API_KEY</code>.</li>
 </ul>
@@ -40,10 +40,81 @@
 <li><code>cloudflare</code>: <code>CloudflareDecisionsClient</code>, Cloudflare Workers AI,</li>
 </ul>
 <p>  <code>CLOUDFLARE_API_TOKEN</code> and <code>CLOUDFLARE_ACCOUNT_ID</code>, default model <code>clef</code>.   <code>clef-2</code>, <code>clef-flash</code>, and all three full catalog IDs are supported.   The run base URL is <code>https://api.cloudflare.com/client/v4/accounts/&lt;account&gt;/ai/run</code>.</p>
-<p>Selection is CLI &gt; TOML &gt; <code>typesafe</code>. An explicit model pin survives provider selection. TOML <code>base_url</code> and CLI <code>--base-url</code> override the selected endpoint; credentials stay outside definitions. Provider limits and cache scopes are specified below.</p>
+<p>Single-provider selection is CLI &gt; TOML &gt; <code>typesafe</code>. An explicit model pin survives provider selection. TOML <code>base_url</code> and CLI <code>--base-url</code> override the selected endpoint; credentials stay outside definitions. Provider limits and cache scopes are specified below.</p>
 <p>Legacy <code>TypeSafeClient</code> Cloudflare mode remains separate: in <code>typesafe</code> mode, <code>CLOUDFLARE_ACCOUNT_ID</code> selects the fixed <code>typesafe/jev</code> catalog model. It requires string-only Score levels and cannot be combined with a custom TypeSafe base URL.</p>
+<h2 id="model-cascades">Model cascades</h2>
+<p>Use a <code>[provider]</code> table in place of a scalar provider to try one or more models in order. The same sequence applies to the entire set of questions.</p>
+<pre><code>
+[provider]
+
+
+timeout_ms = 1000
+
+
+cascade = [
+
+
+  { name = &quot;openai&quot;, model = &quot;gpt-6-luna&quot; },
+
+
+  { name = &quot;gemini&quot;, model = &quot;gemini-decision-2&quot; },
+
+
+  { name = &quot;cloudflare&quot;, model = &quot;clef-2&quot; },
+
+
+]
+
+
+</code></pre>
+<h3 id="configuration">Configuration</h3>
+<ul>
+<li>Require a nonempty <code>cascade</code> array of tables. Each must contain a <code>name</code></li>
+</ul>
+<p>  from the five providers above and may contain a nonblank <code>model</code>. Trim   pins and resolve omitted models independently. Repeating a provider   with a different model is valid. One entry sets a deadline for a single model.</p>
+<ul>
+<li><code>timeout_ms</code> applies to each entry and defaults to 10000. Accept integer-valued</li>
+</ul>
+<p>  numbers from 1 to 2147483647. Reject booleans and a total budget above   9007199254740991 ms (<code>cascade-timeout</code>).</p>
+<ul>
+<li>Use <code>provider-value</code> for a table missing <code>cascade</code>. Invalid lists, entries</li>
+</ul>
+<p>  and unexpected fields, including per-entry timeouts, yield <code>cascade-entry</code>.   Root <code>model</code> and <code>base_url</code>, CLI <code>--provider</code>, <code>--model</code>, <code>--base-url</code> and   per-call model overrides conflict with a cascade (<code>cascade-conflict</code>).</p>
+<ul>
+<li>Use the provider's existing credentials and environment endpoint. The CLI</li>
+</ul>
+<p>  loads dotenv. Applications supply the environment themselves. In a cascade,   <code>typesafe</code> selects native TypeSafe even when <code>CLOUDFLARE_ACCOUNT_ID</code> is set.   Each destination must be allowed to receive the whole request. Never forward   one provider's credentials to another or follow redirects.</p>
+<ul>
+<li>Cascades accept text and JSON. Assets, Box, experimental image flags and</li>
+</ul>
+<p>  the development cache (<code>--cache</code> or <code>--cache-root</code>) are unsupported   (<code>cascade-unsupported</code>). Python's offline <code>run --answers</code> still makes no calls.</p>
+<p>The parsers and generated modules expose <code>providerPlan</code> (TypeScript, with <code>timeoutMs</code>) or <code>provider_plan</code> (Python, with <code>timeout_ms</code>) for this form. The ordered plan stays separate from scalar metadata. Both package roots export <code>CascadeClient</code>, which accepts a generated or literal plan. In Python use <code>async with CascadeClient(provider_plan) as client</code> to own the async HTTP pools. A client can serve concurrent calls. Every call starts at position one.</p>
+<h3 id="execution-and-failure">Execution and failure</h3>
+<p>Check and generation stay offline. Validate the entire route, including all credentials, endpoints and provider-specific request limits, before the first send. Preflight errors produce a diagnostic without an attempt log. Validate all eval inputs before dispatch. Each attempt uses the original input snapshot and the selected provider's encoding. Neither the plan nor <code>[data]</code> is sent.</p>
+<p>For N entries with timeout T, the overall deadline is dispatch time plus N × T. Use a monotonic clock. An attempt expires at the earlier of its own start plus T or the overall deadline. Disable inner retries and backoff. Advance immediately after an eligible failure, without transferring spare time to later entries. Three 1000 ms entries allow 3000 ms of scheduled waiting per call. Preflight, scheduling stalls, cleanup and output may add wall time. For example, Python may wait for an outstanding DNS lookup when shutting down the event loop. Cancel local work on expiry and ignore late results. Remote processing and charges may continue.</p>
+<ul>
+<li>Caller cancellation takes priority and ends the sequence. Use an abort</li>
+</ul>
+<p>  signal in TypeScript or task cancellation in Python.</p>
+<ul>
+<li>Act on a non-2xx status when headers arrive, without waiting for the body.</li>
+</ul>
+<p>  HTTP 408, 429 and 5xx, timeouts and identified network failures advance   to the next entry if time remains. Other statuses stop the call.</p>
+<ul>
+<li>A 2xx body must arrive and pass validation before the deadline. Refusals,</li>
+</ul>
+<p>  blocked, partial or malformed responses and unexpected errors stop the call.   Native TypeSafe and OpenRouter also require exact answer IDs and types,   complete bounded distributions, original Score legends, a nonblank model   and nonnegative integer token counts before normalization.</p>
+<ul>
+<li>Return the first valid result, even with low confidence. Compute factors</li>
+</ul>
+<p>  once on those answers. Never combine providers' answers, recalibrate scores   or retry a factor or callback failure.</p>
+<h3 id="results-and-diagnostics">Results and diagnostics</h3>
+<p>Cascade results and <code>run --json</code> include the winner's <code>model</code>, <code>answers</code> and <code>usage</code>, plus a per-call UUID <code>call_id</code> and ordered <code>attempts</code>. Usage covers only the winner. An attempt records one-based <code>index</code>, <code>provider</code>, <code>requested_model</code> and whole <code>elapsed_ms</code> rounded down. A successful attempt has <code>outcome = "success"</code> and <code>reported_model</code>. A failed attempt has <code>outcome = "failed"</code> and <code>reason</code> of <code>http</code>, <code>network</code>, <code>timeout</code>, <code>refusal</code>, <code>response</code> or <code>unexpected</code>. Only an HTTP error includes numeric <code>status</code>. Omit inapplicable fields.</p>
+<p>Emit one JSON error per failed attempt, including recovered failures. Use <code>console.error</code> or the <code>systemoneprompts.cascade</code> Python logger at ERROR. CLI logs go to stderr. Each event includes the failed attempt fields, <code>level = "ERROR"</code>, <code>event = "cascade.attempt_failed"</code>, <code>call_id</code>, <code>timeout_ms</code> and <code>will_advance</code> indicating the decision at that instant. Never log raw errors, bodies, URLs, headers, credentials, questions or state. Replace model IDs outside the full pattern <code>[A-Za-z0-9_@~./+-]{1,128}</code> with <code>[redacted]</code> in attempt summaries.</p>
+<p><code>CascadeError</code> carries <code>call_id</code>, <code>attempts</code>, ordered original <code>causes</code> for programmatic inspection and <code>reason</code> of <code>terminal</code>, <code>exhausted</code> or <code>budget</code> (no time left to start another entry). Do not serialize the causes. A recovered CLI call succeeds. An unrecovered failure exits 1.</p>
+<p>Eval reports use <code>model = "cascade"</code> and ordered <code>cascade_cases</code> with one-based <code>case_index</code>, <code>call_id</code>, <code>attempts</code>, nullable one-based <code>winner_index</code> and <code>error</code> (null, the cascade error reason or <code>factor</code>). Factor errors retain the winner. Each case gets a fresh budget. Metrics and threshold sweeps describe the policy as a whole. Use one-entry runs for model-specific calibration.</p>
 <h2 id="definition-shape">Definition shape</h2>
-<p>A definition is a TOML document with optional scalar metadata (<code>title</code>, <code>version</code>, <code>description</code>, <code>model</code>, <code>provider</code>, <code>base_url</code>, plus other scalar keys) and four recognized tables: <code>[requires]</code>, <code>[questions]</code>, <code>[factors]</code>, optional <code>[assets]</code>, and optional <code>[data]</code>. Unknown top-level tables produce warnings and are not silently interpreted. <code>model</code> is an optional non-empty string; a blank model is an error. <code>provider</code> is optional and must be exactly <code>"typesafe"</code>, <code>"openai"</code>, <code>"cloudflare"</code>, <code>"gemini"</code>, or <code>"openrouter"</code>; invalid values produce a positioned <code>provider-value</code> error. The parser exposes <code>Definition.provider</code> and preserves valid selection in <code>meta.provider</code>. Omitting it preserves existing behavior.</p>
+<p>A definition is a TOML document with optional scalar metadata (<code>title</code>, <code>version</code>, <code>description</code>, <code>model</code>, <code>provider</code>, <code>base_url</code>, plus other scalar keys) and recognized tables <code>[requires]</code>, <code>[questions]</code>, <code>[factors]</code>, <code>[assets]</code>, <code>[data]</code> and the optional <code>[provider]</code> form described above. Unknown top-level tables produce warnings and are not silently interpreted. <code>model</code> is an optional non-empty string; a blank model is an error. A scalar <code>provider</code> must be exactly <code>"typesafe"</code>, <code>"openai"</code>, <code>"cloudflare"</code>, <code>"gemini"</code>, or <code>"openrouter"</code>; invalid values produce a positioned <code>provider-value</code> error. The parser exposes <code>Definition.provider</code> and preserves valid selection in <code>meta.provider</code>. Omitting it preserves existing behavior.</p>
 <p>The parser throws only for invalid TOML. Structural problems are returned as diagnostics and the invalid entry is omitted. <code>checkDefinition</code>/<code>check_definition</code> adds cross-cutting reference, conflict, cycle, and lint diagnostics.</p>
 <h2 id="application-data">Application data</h2>
 <p><code>[data]</code> is an optional application-owned namespace. Its root must be a TOML table. Beneath it, arbitrary nested JSON-compatible objects, arrays, strings, booleans, finite numbers, and arrays of tables are preserved verbatim. TOML dates/times and other non-JSON values are rejected with diagnostics. An absent or invalid data tree is represented as an empty object/dictionary when the definition is returned; invalid definitions still fail normal checking and generation.</p>

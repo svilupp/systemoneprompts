@@ -1,5 +1,5 @@
 .PHONY: help check-typescript check-python check-conformance check-docs check-tools check \
-	sync-shared check-cache-parity release-check-typescript release-check-python publish-typescript publish-python
+	sync-shared check-cache-parity check-cascades release-check-typescript release-check-python publish-typescript publish-python
 
 help:
 	@printf '%s\n' \
@@ -8,6 +8,7 @@ help:
 		'make check-conformance Run both package conformance adapters' \
 		'make check-docs        Verify shared data and rendered documentation' \
 		'make check-tools       Run deterministic repository tool tests' \
+		'make check-cascades    Check ordered fallback and deadlines on local HTTP' \
 		'make check             Run all deterministic repository checks' \
 		'make release-check-typescript  Run TypeScript release checks' \
 		'make release-check-python      Run Python release checks' \
@@ -38,10 +39,14 @@ check-cache-parity:
 	cd packages/typescript && sh scripts/run-quiet.sh "Cloudflare cache parity" -- python3 ../../tools/check-cloudflare-cache-parity.py
 	cd packages/typescript && sh scripts/run-quiet.sh "OpenAI cache parity" -- python3 ../../tools/check-openai-cache-parity.py
 
+check-cascades:
+	cd packages/typescript && sh scripts/run-quiet.sh "Build CLI" -- bun run build
+	sh packages/typescript/scripts/run-quiet.sh "Cascade CLI parity" -- python3 tools/check-cascades.py
+
 check-tools:
 	sh packages/python/scripts/run-quiet.sh "Tool tests" -- python3 -m unittest discover -s tools/tests -v
 
-check: check-typescript check-python check-conformance check-docs check-tools check-cache-parity
+check: check-typescript check-python check-conformance check-docs check-tools check-cache-parity check-cascades
 
 release-check-typescript:
 	cd packages/typescript && sh scripts/run-quiet.sh "Release checks" -- bun run release:check

@@ -75,6 +75,7 @@ Import core functions from `systemoneprompts`:
 | `CloudflareDecisionsClient` | Call Clef, Clef 2, or Clef Flash |
 | `GeminiDecisionsClient` | Call Gemini Decision 2 |
 | `OpenAIDecisionsClient` | Call OpenAI Decisions |
+| `CascadeClient` | Try the configured models in order with one deadline per attempt |
 
 Invalid TOML throws `SystemOnePromptsError`. Definition errors are returned as
 diagnostics; generation rejects definitions with errors.
@@ -90,6 +91,50 @@ state, answers, and factors. See the [examples](examples/) for patterns.
 `GeminiDecisionsClient` uses Gemini Decision 2.
 `CloudflareDecisionsClient` handles Clef, Clef 2, and Clef Flash. All return the same native
 Noul, Choice, and Score answer shapes for factor evaluation.
+
+### Model cascades
+
+Add this table to the quick start definition and regenerate the module.
+Set credentials for every provider. Each can receive the full input.
+
+```toml
+[provider]
+timeout_ms = 1000
+cascade = [{ name = "openai" }, { name = "gemini" }]
+```
+
+```python
+import asyncio
+from systemoneprompts import CascadeClient
+from triage_generated import assert_state, evaluate_factors, provider_plan, questions
+
+async def main():
+    state = {"ticket": {"message": "I was charged twice."}}
+    assert_state(state)
+    async with CascadeClient(provider_plan) as client:
+        result = await client.system_one(state=state, questions=questions)
+        print(result["attempts"], evaluate_factors(result["answers"]))
+
+asyncio.run(main())
+```
+
+For a plan shared across definitions, pass a dictionary such as
+`{"timeout_ms": 1000, "cascade": [{"name": "openai"}, {"name": "gemini"}]}`
+to the constructor. Reuse the client inside the async context. Cancelling
+a task stops its cascade and leaves the other calls running.
+
+The first valid result wins. Each entry gets one attempt, using its own
+default model unless pinned. A one-entry list sets a deadline without
+fallback. The default is 10 seconds per attempt. Only timeouts, network
+failures and HTTP 408, 429 and 5xx advance.
+Every failed attempt emits an ERROR log. Inspect `CascadeError.attempts`
+on failure. The winner's usage excludes earlier attempts, which can still
+incur charges.
+
+Use text or JSON without images, Box, caching, root model or URL pins, or CLI
+routing overrides. See [example 14](examples/14-model-cascade/ticket.toml)
+and the [contract](docs/SPEC.html#model-cascades). Compare factor thresholds
+on labeled cases for each model before relying on a mixed policy.
 
 ### Selection and endpoint configuration
 

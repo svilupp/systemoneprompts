@@ -1,0 +1,2 @@
+{"id":"outage","state":{"ticket":{"message":"Our checkout is down and no orders can go through."}},"labels":{"urgent":true},"factors":{"escalate":true}}
+{"id":"routine","state":{"ticket":{"message":"Please send a copy of last month's statement when convenient."}},"labels":{"urgent":false},"factors":{"escalate":false}}

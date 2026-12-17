@@ -13,7 +13,9 @@ from dataclasses import dataclass, field
 from .diagnostics import SourceLocation
 
 TABLE_RE = re.compile(r"^(\s*)\[(\[?)(.*?)(\]?)](?:\s*#.*)?$")
-KEY_RE = re.compile(r"""^(\s*)((?:"(?:[^"\\]|\\.)*"|'[^']*'|[A-Za-z0-9_-]+))\s*=""")
+_KEY_TOKEN = r"""(?:"(?:[^"\\]|\\.)*"|'[^']*'|[A-Za-z0-9_-]+)"""
+KEY_RE = re.compile(rf"^(\s*)({_KEY_TOKEN})\s*=")
+_DOTTED_KEY_RE = re.compile(rf"^(\s*)({_KEY_TOKEN}(?:\s*\.\s*{_KEY_TOKEN})+)\s*=")
 
 
 @dataclass
@@ -23,6 +25,7 @@ class SourceIndex:
     keys: dict[str, SourceLocation] = field(default_factory=dict)
     table_paths: dict[str, SourceLocation] = field(default_factory=dict)
     key_paths: dict[str, SourceLocation] = field(default_factory=dict)
+    array_table_paths: dict[str, list[SourceLocation]] = field(default_factory=dict)
 
 
 EMPTY_INDEX = SourceIndex()
@@ -43,6 +46,7 @@ def index_source(text: str, filename: str | None = None) -> SourceIndex:
     keys: dict[str, SourceLocation] = {}
     table_paths: dict[str, SourceLocation] = {}
     key_paths: dict[str, SourceLocation] = {}
+    array_table_paths: dict[str, list[SourceLocation]] = {}
     current_table = ""
     current_table_path: list[str] = []
 
@@ -59,6 +63,8 @@ def index_source(text: str, filename: str | None = None) -> SourceIndex:
             tables.setdefault(path, location)
             if segments is not None:
                 table_paths.setdefault(path_key(segments), location)
+                if table_match.group(2) == "[":
+                    array_table_paths.setdefault(path_key(segments), []).append(location)
             current_table = path
             current_table_path = segments or []
             continue
@@ -73,8 +79,29 @@ def index_source(text: str, filename: str | None = None) -> SourceIndex:
             qualified_path = [*current_table_path, key]
             key_paths.setdefault(path_key(qualified_path), location)
             key_paths.setdefault(path_key([key]), location)
+        else:
+            dotted = _DOTTED_KEY_RE.match(line)
+            if dotted is not None and (segments := parse_toml_path(dotted.group(2))):
+                path = [*current_table_path, *segments]
+                location = SourceLocation(filename, index + 1, len(dotted.group(1)) + 1)
+                key_paths[path_key(path)] = location
+                if path[0] == "provider":
+                    key_paths.setdefault(path_key(["provider"]), location)
 
-    return SourceIndex(filename, tables, keys, table_paths, key_paths)
+    return SourceIndex(filename, tables, keys, table_paths, key_paths, array_table_paths)
+
+
+def locate_provider(
+    index: SourceIndex, key: str | None = None, position: int | None = None,
+) -> SourceLocation:
+    """Locate the owning route key or the individual entry header."""
+    path = path_key(["provider", key or "cascade"])
+    entries = index.array_table_paths.get(path, [])
+    if position is not None and position <= len(entries):
+        return entries[position - 1]
+    return index.key_paths.get(path) or index.table_paths.get(path) or locate(
+        index, table="provider", key="provider"
+    )
 
 
 def locate(

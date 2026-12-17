@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .cascade_plan import PROVIDERS, CascadePlan, read_cascade_plan
 from .diagnostics import (
     Diagnostic,
     SourceLocation,
@@ -18,7 +19,7 @@ from .diagnostics import (
 )
 from .factors import Factor, parse_factors, topo_sort_factors, validate_primitive_refs
 from .json_values import is_json_value, is_plain_object, js_key_order
-from .locate import SourceIndex, index_source, locate, path_key, split_lines
+from .locate import SourceIndex, index_source, locate, locate_provider, path_key, split_lines
 from .questions import lint_backticks, validate_questions
 from .requirements import RequirementType, check_requirement_conflicts, parse_requirements
 
@@ -61,6 +62,7 @@ class Definition:
     base_url: str | None = None
     assets: dict[str, dict[str, Any]] = field(default_factory=dict)
     source_path: str | None = None
+    provider_plan: CascadePlan | None = None
 
 
 def parse_definition(source: str, *, filename: str | None = None) -> Definition:
@@ -68,7 +70,11 @@ def parse_definition(source: str, *, filename: str | None = None) -> Definition:
         raw = js_key_order(tomllib.loads(source))
     except tomllib.TOMLDecodeError as error:
         raise _wrap_toml_error(error, filename, source) from error
-    unsafe = _find_unsafe_integer(raw)
+    is_cascade = type(raw.get("provider")) is dict and "cascade" in raw["provider"]
+    unsafe = _find_unsafe_integer(
+        {key: value for key, value in raw.items() if key not in ("provider", "base_url", "model")}
+        if is_cascade else raw
+    )
     if unsafe is not None:
         raise _unsafe_integer_error(unsafe, filename, source)
     if not is_plain_object(raw):
@@ -95,7 +101,9 @@ def parse_definition(source: str, *, filename: str | None = None) -> Definition:
             )
 
     base_url = None
-    if "base_url" in raw:
+    if "base_url" in raw and is_cascade:
+        diagnostics.append(diagnostic("error", "cascade-conflict", "cascade cannot be combined with `base_url`", locate(index, key="base_url")))
+    elif "base_url" in raw:
         from .openrouter import openrouter_base_url
         try:
             if not isinstance(raw["base_url"], str):
@@ -106,15 +114,28 @@ def parse_definition(source: str, *, filename: str | None = None) -> Definition:
         except (ValueError, SystemOnePromptsError):
             diagnostics.append(diagnostic("error", "base-url", "base_url must be an HTTP(S) URL without credentials, query, or fragment", locate(index, key="base_url")))
     provider = None
+    provider_plan: CascadePlan | None = None
     if "provider" in raw:
-        if raw["provider"] in ("typesafe", "openai", "cloudflare", "gemini", "openrouter"):
+        if raw["provider"] in PROVIDERS:
             provider = raw["provider"]
             meta["provider"] = provider
+        elif is_cascade:
+            plan = read_cascade_plan(
+                raw["provider"],
+                lambda key, position: locate_provider(index, key, position),
+            )
+            if isinstance(plan, Diagnostic):
+                diagnostics.append(plan)
+            else:
+                timeout_ms, entries = plan
+                provider_plan = {"timeout_ms": timeout_ms, "cascade": entries}
         else:
-            diagnostics.append(diagnostic("error", "provider-value", '`provider` must be "typesafe", "openai", "cloudflare", "gemini", or "openrouter"', locate(index, key="provider")))
+            diagnostics.append(diagnostic("error", "provider-value", '`provider` must be "typesafe", "openai", "cloudflare", "gemini", or "openrouter"', locate_provider(index)))
     model: str | None = None
     if "model" in raw:
-        if isinstance(raw["model"], str) and raw["model"].strip():
+        if is_cascade:
+            diagnostics.append(diagnostic("error", "cascade-conflict", "cascade cannot be combined with `model`", locate(index, key="model")))
+        elif isinstance(raw["model"], str) and raw["model"].strip():
             model = raw["model"].strip()
         else:
             diagnostics.append(
@@ -180,6 +201,12 @@ def parse_definition(source: str, *, filename: str | None = None) -> Definition:
     diagnostics.extend(requirement_diagnostics)
     diagnostics.extend(question_diagnostics)
     diagnostics.extend(factor_diagnostics)
+    if is_cascade:
+        if "assets" in raw:
+            diagnostics.append(diagnostic("error", "cascade-unsupported", "cascade does not support assets", locate(index, table="assets", key="assets")))
+        for identifier, question in questions.items():
+            if question["type"] == "box":
+                diagnostics.append(diagnostic("error", "cascade-unsupported", "cascade does not support Box questions", locate(index, table=["questions", identifier])))
     assets: dict[str, dict[str, Any]] = {}
     if "assets" in raw:
         if not is_plain_object(raw["assets"]):
@@ -206,6 +233,7 @@ def parse_definition(source: str, *, filename: str | None = None) -> Definition:
         data=data,
         assets=assets,
         source_path=os.path.abspath(filename) if filename else None,
+        provider_plan=provider_plan,
     )
 
 
@@ -291,7 +319,12 @@ def check_definition(definition: Definition, *, strict: bool = False) -> list[Di
                 location = index.key_paths.get(path_key(path)) or locate(index, table=path)
                 if location.line is None:
                     location = locate(index, table=["questions", question_id])
-                diagnostics.append(diagnostic("error", "asset-unknown-ref", f"undeclared asset reference `{ref}`", location))
+                code, message = (
+                    ("cascade-unsupported", "cascade does not support asset references")
+                    if definition.provider_plan is not None
+                    else ("asset-unknown-ref", f"undeclared asset reference `{ref}`")
+                )
+                diagnostics.append(diagnostic("error", code, message, location))
     if strict:
         diagnostics = [
             diagnostic("error", item.code, item.message, item.location, item.hint)

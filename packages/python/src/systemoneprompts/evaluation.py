@@ -8,6 +8,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from .cascade import CascadeClient, CascadeError
 from .definition import Definition
 from .diagnostics import SystemOnePromptsError, diagnostic
 from .factors import COMPARATOR_KEYS, NOUL_CUTOFF, create_factor_evaluator
@@ -69,6 +70,8 @@ def validate_case(value: Any, definition: Definition) -> list[str]:
     if "assets" in value:
         from .assets import validate_assets
         try:
+            if definition.provider_plan is not None:
+                raise SystemOnePromptsError(diagnostic("error", "cascade-unsupported", "cascade-unsupported: cascade does not support assets"))
             if type(value["assets"]) is not dict:
                 raise SystemOnePromptsError(diagnostic("error", "image-assets", "assets must be an image reference map"))
             validate_assets(value["assets"])
@@ -358,7 +361,7 @@ async def execute_eval(
     cases: Sequence[Mapping[str, Any]],
     client: Any,
     *,
-    model: str,
+    model: str | None,
     sweep: Mapping[str, Any] | None = None,
     cache_stats: Callable[[], Any] | None = None,
     file: str = "definition.toml",
@@ -367,7 +370,26 @@ async def execute_eval(
     headers: Any = None,
 ) -> dict[str, Any]:
     preflight_eval(definition, cases, sweep)
-    case_assets = prepare_eval_assets(definition, cases, assets, prepared_assets=prepared_assets)
+    cascade = isinstance(client, CascadeClient)
+    if cascade:
+        if assets is not _ASSETS_UNSET or prepared_assets is not None:
+            raise SystemOnePromptsError(diagnostic(
+                "error", "cascade-unsupported", "cascade-unsupported: cascade does not support assets",
+            ))
+        bad_cases = []
+        for index, case in enumerate(cases, 1):
+            try:
+                client.preflight(
+                    state=case["state"], questions=definition.questions, model=model,
+                    assets=case.get("assets"), headers=headers,
+                )
+            except SystemOnePromptsError as error:
+                bad_cases.append(f"case {index}: {error}")
+        if bad_cases:
+            raise EvalCaseError(bad_cases, stage="state")
+        case_assets: list[dict[str, Any]] = [{} for _ in cases]
+    else:
+        case_assets = prepare_eval_assets(definition, cases, assets, prepared_assets=prepared_assets)
     evaluate = create_factor_evaluator(definition.factor_definitions)
 
     question_stats: dict[str, dict[str, Any]] = {}
@@ -376,14 +398,22 @@ async def execute_eval(
     predictions: list[dict[str, Any]] = []
     errors = 0
     stderr: list[str] = []
+    cascade_cases: list[dict[str, Any]] = []
     for index, test_case in enumerate(cases):
-        case_id = str(test_case.get("id", index))
+        case_id = str(index + 1 if cascade else test_case.get("id", index))
         try:
             response = await client.system_one(
-                state=test_case["state"], questions=definition.questions, model=model,
+                state=test_case["state"], questions=definition.questions,
+                **({"model": model} if not cascade else {}),
                 **({"assets": case_assets[index]} if case_assets[index] else {}),
                 **({"headers": headers} if headers else {})
             )
+            if cascade:
+                cascade_cases.append({
+                    "case_index": index + 1, "call_id": response["call_id"],
+                    "attempts": response["attempts"], "winner_index": len(response["attempts"]),
+                    "error": None,
+                })
             answers = dict(response.get("answers") or {})
             for question_id, expected in (test_case.get("labels") or {}).items():
                 stats = question_stats.setdefault(
@@ -401,7 +431,11 @@ async def execute_eval(
                 factors = evaluate(answers)
             except Exception as error:
                 errors += 1
-                stderr.append(f"case {case_id}: factor evaluation failed: {error}")
+                if cascade:
+                    cascade_cases[-1]["error"] = "factor"
+                    stderr.append(f"case {case_id}: factor evaluation failed")
+                else:
+                    stderr.append(f"case {case_id}: factor evaluation failed: {error}")
                 continue
             predictions.append(
                 {"id": case_id, "answers": answers, "factors": factors, "test_case": test_case}
@@ -411,13 +445,20 @@ async def execute_eval(
                 stats["total"] += 1
                 if factors.get(factor_id) is expected:
                     stats["correct"] += 1
+        except CascadeError as error:
+            errors += 1
+            cascade_cases.append({
+                "case_index": index + 1, "call_id": error.call_id, "attempts": error.attempts,
+                "winner_index": None, "error": error.reason,
+            })
+            stderr.append(f"case {case_id}: {error}")
         except Exception as error:
             errors += 1
-            stderr.append(f"case {case_id}: {error}")
+            stderr.append(f"case {case_id}: {'evaluation failed' if cascade else error}")
 
     report: dict[str, Any] = {
         "file": file,
-        "model": model,
+        "model": "cascade" if cascade else model,
         "cases": len(cases),
         "errors": errors,
         "questions": {
@@ -427,6 +468,8 @@ async def execute_eval(
         "factors": {factor_id: with_accuracy(stats) for factor_id, stats in factor_stats.items()},
         "near_threshold": near_threshold,
     }
+    if cascade:
+        report["cascade_cases"] = cascade_cases
     if cache_stats:
         # `JSON.stringify` omits `cache` entirely when no cache is active.
         report["cache"] = _cache_payload(cache_stats())

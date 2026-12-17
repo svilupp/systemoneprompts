@@ -1,5 +1,5 @@
 import { hasVisionFeatures } from "./assets.js";
-import type { SystemOneCallOptions } from "./client.js";
+import { attemptFetch, type SystemOneCallOptions } from "./client.js";
 import { isCachingFetch } from "./cloudflare.js";
 import type { DecisionsAdapter, DecisionsError } from "./decisions-codec.js";
 import type { Fetch, Questions, SystemOneRequest, SystemOneResult } from "./native.js";
@@ -87,20 +87,24 @@ export abstract class DecisionsClient implements SystemOneClient {
     headers.set("Accept", "application/json");
     let raw: unknown;
     let requestId: string | undefined;
+    const fetch = options[attemptFetch]?.(this.fetch) ?? this.fetch;
     for (let attempt = 0; ; attempt++) {
       if (options.signal?.aborted)
         throw new Failure("Decisions request aborted", { kind: "transport" });
       const controller = new AbortController();
-      const abort = () => controller.abort(options.signal?.reason);
-      options.signal?.addEventListener("abort", abort, { once: true });
       let timedOut = false;
       const timer = setTimeout(() => {
         timedOut = true;
         controller.abort();
       }, timeout);
+      const abort = () => {
+        clearTimeout(timer);
+        controller.abort(options.signal?.reason);
+      };
+      options.signal?.addEventListener("abort", abort, { once: true });
       let retryAfter: number | undefined;
       try {
-        const response = await this.fetch(this.baseURL + this.#adapter.path(body.model), {
+        const response = await fetch.call(this, this.baseURL + this.#adapter.path(body.model), {
           method: "POST",
           headers,
           // Do not forward custom API-key headers through HTTP redirects.

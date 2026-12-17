@@ -1,3 +1,4 @@
+import type { CascadePlan, CascadeProvider } from "../cascade-plan.js";
 import type { FactorDef, FactorTable } from "../factors/schema.js";
 import type { AssetDeclarations } from "../file-assets.js";
 import type { JsonValue, Questions } from "../native.js";
@@ -44,7 +45,8 @@ export interface Definition {
   /** TOML `model` pin; `undefined` lets the JEV default (or `TYPESAFE_DEFAULT_MODEL`) apply. */
   model?: string;
   baseURL?: string;
-  provider?: "typesafe" | "openai" | "cloudflare" | "gemini" | "openrouter";
+  provider?: CascadeProvider;
+  providerPlan?: CascadePlan;
   requires: Requirements;
   /** Native TypeSafe/JEV question objects. */
   questions: Questions;

@@ -30,8 +30,10 @@ export function checkDefinition(def: Definition): Diagnostic[] {
         diagnostics.push(
           diagnostic(
             "error",
-            "asset-unknown-ref",
-            `unknown asset \`${id}\` in question reference`,
+            def.providerPlan ? "cascade-unsupported" : "asset-unknown-ref",
+            def.providerPlan
+              ? "cascade does not support asset references"
+              : `unknown asset \`${id}\` in question reference`,
             location.line === undefined
               ? locate(index, { table: ["questions", questionId] })
               : location,

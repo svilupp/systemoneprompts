@@ -7,18 +7,22 @@ export interface SourceIndex {
   /** Structural paths preserve dots inside quoted TOML keys. */
   tablePaths?: Map<string, SourceLocation>;
   keyPaths?: Map<string, SourceLocation>;
+  arrayTablePaths?: Map<string, SourceLocation[]>;
 }
 
 // Capture the optional second bracket separately so `[[table]]` keeps `table`.
 // The lazy path also lets quoted keys contain a closing bracket.
 const TABLE_RE = /^(\s*)\[(\[?)(.*?)(\]?)](?:\s*#.*)?$/;
-const KEY_RE = /^(\s*)((?:"(?:[^"\\]|\\.)*"|'[^']*'|[A-Za-z0-9_-]+))\s*=/;
+const KEY_TOKEN = String.raw`(?:"(?:[^"\\]|\\.)*"|'[^']*'|[A-Za-z0-9_-]+)`;
+const KEY_RE = new RegExp(`^(\\s*)(${KEY_TOKEN})\\s*=`);
+const DOTTED_KEY_RE = new RegExp(`^(\\s*)(${KEY_TOKEN}(?:\\s*\\.\\s*${KEY_TOKEN})+)\\s*=`);
 
 export function indexSource(text: string, filename?: string): SourceIndex {
   const tables = new Map<string, SourceLocation>();
   const keys = new Map<string, SourceLocation>();
   const tablePaths = new Map<string, SourceLocation>();
   const keyPaths = new Map<string, SourceLocation>();
+  const arrayTablePaths = new Map<string, SourceLocation[]>();
   const lines = text.split(/\r?\n/);
   let currentTable = "";
   let currentTablePath: string[] = [];
@@ -42,6 +46,12 @@ export function indexSource(text: string, filename?: string): SourceIndex {
       if (segments && !tablePaths.has(pathKey(segments))) {
         tablePaths.set(pathKey(segments), loc);
       }
+      if (segments && tableMatch[2] === "[") {
+        const key = pathKey(segments);
+        let entries = arrayTablePaths.get(key);
+        if (!entries) arrayTablePaths.set(key, (entries = []));
+        entries.push(loc);
+      }
       currentTable = path;
       currentTablePath = segments ?? [];
       continue;
@@ -62,10 +72,35 @@ export function indexSource(text: string, filename?: string): SourceIndex {
       const qualifiedPath = [...currentTablePath, key];
       if (!keyPaths.has(pathKey(qualifiedPath))) keyPaths.set(pathKey(qualifiedPath), loc);
       if (!keyPaths.has(pathKey([key]))) keyPaths.set(pathKey([key]), loc);
+    } else {
+      const dotted = DOTTED_KEY_RE.exec(line);
+      const segments = dotted && parseTomlPath(dotted[2]!);
+      if (segments) {
+        const path = [...currentTablePath, ...segments];
+        const loc = { filename, line: i + 1, column: dotted![1]!.length + 1 };
+        keyPaths.set(pathKey(path), loc);
+        if (path[0] === "provider" && !keyPaths.has(pathKey(["provider"])))
+          keyPaths.set(pathKey(["provider"]), loc);
+      }
     }
   }
 
-  return { filename, tables, keys, tablePaths, keyPaths };
+  return { filename, tables, keys, tablePaths, keyPaths, arrayTablePaths };
+}
+
+/** Locate the owning route key or, for an array of tables, the individual entry header. */
+export function locateProvider(
+  index: SourceIndex,
+  key?: string,
+  position?: number,
+): SourceLocation {
+  const path = pathKey(["provider", key ?? "cascade"]);
+  return (
+    (position === undefined ? undefined : index.arrayTablePaths?.get(path)?.[position - 1]) ??
+    index.keyPaths?.get(path) ??
+    index.tablePaths?.get(path) ??
+    locate(index, { table: "provider", key: "provider" })
+  );
 }
 
 /** An index with no positions; `locate` against it yields empty locations. */

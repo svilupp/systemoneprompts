@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { parse as parseToml, TomlError } from "smol-toml";
+import { isCascadeProvider, readCascadePlan } from "../cascade-plan.js";
 import { parseFactors } from "../factors/schema.js";
 import type { AssetDeclarations } from "../file-assets.js";
 import { isJsonValue, isPlainObject } from "../json.js";
@@ -8,7 +9,7 @@ import { openRouterBaseURL } from "../openrouter.js";
 import { validateQuestions } from "../questions/schema.js";
 import { parseRequirements } from "../state/requirements.js";
 import { type Diagnostic, diagnostic, nearestMatch, SystemOnePromptsError } from "./diagnostics.js";
-import { indexSource, locate } from "./locate.js";
+import { indexSource, locate, locateProvider } from "./locate.js";
 import {
   type Definition,
   type DefinitionData,
@@ -38,7 +39,8 @@ export function parseDefinition(source: string, opts: ParseOptions = {}): Defini
   try {
     raw = parseToml(source);
   } catch (error) {
-    throw wrapTomlError(error, filename);
+    raw = parseWithLargeRouteInteger(source);
+    if (raw === undefined) throw wrapTomlError(error, filename);
   }
   if (!isPlainObject(raw)) {
     throw new SystemOnePromptsError(
@@ -64,46 +66,67 @@ export function parseDefinition(source: string, opts: ParseOptions = {}): Defini
     }
   }
 
+  const isCascade = isPlainObject(raw.provider) && Object.hasOwn(raw.provider, "cascade");
   let baseURL: string | undefined;
   if (raw.base_url !== undefined) {
-    try {
-      if (typeof raw.base_url !== "string") throw new Error("base_url must be a string");
-      openRouterBaseURL(raw.base_url);
-      baseURL = raw.base_url.trim();
-      meta.base_url = baseURL;
-    } catch {
-      diagnostics.push({
-        severity: "error",
-        code: "base-url",
-        message: "base_url must be an HTTP(S) URL without credentials, query, or fragment",
-        ...locate(index, { key: "base_url" }),
-      });
-    }
+    if (isCascade) {
+      diagnostics.push(
+        diagnostic(
+          "error",
+          "cascade-conflict",
+          "cascade cannot be combined with `base_url`",
+          locate(index, { key: "base_url" }),
+        ),
+      );
+    } else
+      try {
+        if (typeof raw.base_url !== "string") throw new Error("base_url must be a string");
+        openRouterBaseURL(raw.base_url);
+        baseURL = raw.base_url.trim();
+        meta.base_url = baseURL;
+      } catch {
+        diagnostics.push({
+          severity: "error",
+          code: "base-url",
+          message: "base_url must be an HTTP(S) URL without credentials, query, or fragment",
+          ...locate(index, { key: "base_url" }),
+        });
+      }
   }
   let provider: Definition["provider"];
+  let providerPlan: Definition["providerPlan"];
   if (raw.provider !== undefined) {
-    if (
-      raw.provider === "typesafe" ||
-      raw.provider === "openai" ||
-      raw.provider === "cloudflare" ||
-      raw.provider === "gemini" ||
-      raw.provider === "openrouter"
-    ) {
+    if (isCascadeProvider(raw.provider)) {
       provider = raw.provider;
       meta.provider = provider;
+    } else if (isCascade) {
+      const plan = readCascadePlan(raw.provider, "timeout_ms", (key, position) =>
+        locateProvider(index, key, position),
+      );
+      if ("cascade" in plan) providerPlan = plan;
+      else diagnostics.push(plan);
     } else
       diagnostics.push(
         diagnostic(
           "error",
           "provider-value",
           '`provider` must be "typesafe", "openai", "cloudflare", "gemini", or "openrouter"',
-          locate(index, { key: "provider" }),
+          locateProvider(index),
         ),
       );
   }
   let model: string | undefined;
   if (raw.model !== undefined) {
-    if (typeof raw.model === "string" && raw.model.trim() !== "") model = raw.model.trim();
+    if (isCascade)
+      diagnostics.push(
+        diagnostic(
+          "error",
+          "cascade-conflict",
+          "cascade cannot be combined with `model`",
+          locate(index, { key: "model" }),
+        ),
+      );
+    else if (typeof raw.model === "string" && raw.model.trim() !== "") model = raw.model.trim();
     else {
       diagnostics.push(
         diagnostic(
@@ -178,6 +201,28 @@ export function parseDefinition(source: string, opts: ParseOptions = {}): Defini
 
   const questions = validateQuestions(raw.questions, index);
   diagnostics.push(...questions.diagnostics);
+  if (isCascade) {
+    if (raw.assets !== undefined)
+      diagnostics.push(
+        diagnostic(
+          "error",
+          "cascade-unsupported",
+          "cascade does not support assets",
+          locate(index, { table: "assets", key: "assets" }),
+        ),
+      );
+    for (const [id, question] of Object.entries(questions.questions)) {
+      if (question.type === "box")
+        diagnostics.push(
+          diagnostic(
+            "error",
+            "cascade-unsupported",
+            "cascade does not support Box questions",
+            locate(index, { table: ["questions", id] }),
+          ),
+        );
+    }
+  }
 
   const factors = parseFactors(raw.factors, new Set(Object.keys(questions.questions)), index);
   diagnostics.push(...factors.diagnostics);
@@ -186,6 +231,7 @@ export function parseDefinition(source: string, opts: ParseOptions = {}): Defini
     meta,
     model,
     provider,
+    ...(providerPlan && { providerPlan }),
     baseURL,
     requires: requires.requires,
     questions: questions.questions,
@@ -206,6 +252,36 @@ export function parseDefinition(source: string, opts: ParseOptions = {}): Defini
             : undefined,
     },
   };
+}
+
+/** Let route validation diagnose out-of-range integers without changing scalar parsing. */
+function parseWithLargeRouteInteger(source: string): unknown {
+  function restoreNumbers(value: unknown): unknown {
+    if (typeof value === "bigint") {
+      const number = Number(value);
+      if (!Number.isSafeInteger(number)) throw new RangeError();
+      return number;
+    }
+    if (Array.isArray(value)) return value.map(restoreNumbers);
+    if (isPlainObject(value)) {
+      return Object.fromEntries(
+        Object.entries(value).map(([key, child]) => [key, restoreNumbers(child)]),
+      );
+    }
+    return value;
+  }
+  try {
+    const raw = parseToml(source, { integersAsBigInt: "asNeeded" });
+    if (!isPlainObject(raw.provider) || !Object.hasOwn(raw.provider, "cascade")) return undefined;
+    return Object.fromEntries(
+      Object.entries(raw).map(([key, value]) => [
+        key,
+        key === "provider" || key === "model" || key === "base_url" ? value : restoreNumbers(value),
+      ]),
+    );
+  } catch {
+    return undefined;
+  }
 }
 
 export async function loadDefinition(path: string): Promise<Definition> {

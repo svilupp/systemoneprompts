@@ -1,6 +1,12 @@
 import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { validateAssetReferences, validateAssets } from "../assets.js";
+import {
+  type CascadeAttempt,
+  CascadeClient,
+  CascadeError,
+  type CascadeErrorReason,
+} from "../cascade.js";
 import type { Definition } from "../definition/schema.js";
 import { type AnswersFor, createFactorEvaluator, NOUL_CUTOFF } from "../factors/evaluate.js";
 import { COMPARATOR_KEYS, type ComparatorKey, type FactorTable } from "../factors/schema.js";
@@ -8,7 +14,7 @@ import { loadAssets } from "../file-assets.js";
 import { isJsonValue, isPlainObject } from "../json.js";
 import type { Assets } from "../native.js";
 import { createStateAssert, type StateAssert } from "../state/requirements.js";
-import { createClient, fail, loadChecked, parseJson, readText } from "./io.js";
+import { createClient, fail, jsonParseMessage, loadChecked, parseJson, readText } from "./io.js";
 
 /**
  * One line of `cases.jsonl`. `labels` are expected answers keyed by question id
@@ -32,6 +38,14 @@ interface Prediction {
 interface Tally {
   correct: number;
   total: number;
+}
+
+interface CascadeCase {
+  case_index: number;
+  call_id: string;
+  attempts: readonly CascadeAttempt[];
+  winner_index: number | null;
+  error: CascadeErrorReason | "factor" | null;
 }
 
 interface Sweep {
@@ -72,6 +86,8 @@ export async function runEval(
     fail("--report must not overwrite the definition, cases, or assets input");
   }
   const def = await loadChecked(file);
+  const setup = def.providerPlan ? createClient(def, options) : undefined;
+  const cascade = setup?.client instanceof CascadeClient ? setup.client : undefined;
   const cases = parseJsonl(await readText(options.cases), options.cases, def);
   const sharedAssets = options.assets
     ? parseJson(await readText(options.assets), options.assets)
@@ -84,12 +100,16 @@ export async function runEval(
   for (const [index, testCase] of cases.entries()) {
     try {
       assertState(testCase.state);
-      testCase.assets = await loadAssets(def, {
-        runtimeAssets: { ...sharedAssets, ...testCase.assets },
-      });
-      validateAssetReferences(testCase.state, def.questions, testCase.assets);
+      if (cascade) {
+        cascade.preflight({ state: testCase.state, questions: def.questions });
+      } else {
+        testCase.assets = await loadAssets(def, {
+          runtimeAssets: { ...sharedAssets, ...testCase.assets },
+        });
+        validateAssetReferences(testCase.state, def.questions, testCase.assets);
+      }
     } catch (error) {
-      const id = testCase.id ?? String(index);
+      const id = cascade ? index + 1 : (testCase.id ?? String(index));
       stateErrors.push(`case ${id}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
@@ -116,17 +136,27 @@ export async function runEval(
   const factorStats: Record<string, Tally> = Object.create(null);
   const nearThreshold: Record<string, number> = Object.create(null);
   const predictions: Prediction[] = [];
+  const cascadeCases: CascadeCase[] = [];
   let errors = 0;
-  const { client, model, cache } = createClient(def, options);
+  const { client, model, cache } = setup ?? createClient(def, options);
   for (const [index, testCase] of cases.entries()) {
-    const id = testCase.id ?? String(index);
+    const id = cascade ? String(index + 1) : (testCase.id ?? String(index));
     try {
-      const response = await client.systemOne({
+      const request = {
         state: testCase.state,
         ...(Object.keys(testCase.assets ?? {}).length ? { assets: testCase.assets } : {}),
         questions: def.questions,
-        model,
-      });
+      };
+      const winner = cascade ? await cascade.systemOne(request) : undefined;
+      const response = winner ?? (await client.systemOne({ ...request, model }));
+      const history: CascadeCase | undefined = winner && {
+        case_index: index + 1,
+        call_id: winner.call_id,
+        attempts: winner.attempts,
+        winner_index: winner.attempts.length,
+        error: null,
+      };
+      if (history) cascadeCases.push(history);
 
       for (const [qid, expected] of Object.entries(testCase.labels ?? {})) {
         const answer = response.answers[qid];
@@ -149,9 +179,14 @@ export async function runEval(
         factors = evaluate(response.answers);
       } catch (error) {
         errors += 1;
-        console.error(
-          `case ${id}: factor evaluation failed: ${error instanceof Error ? error.message : String(error)}`,
-        );
+        if (history) {
+          history.error = "factor";
+          console.error(`case ${id}: factor evaluation failed`);
+        } else {
+          console.error(
+            `case ${id}: factor evaluation failed: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
         continue;
       }
       predictions.push({ id, answers: response.answers, factors, testCase });
@@ -162,13 +197,29 @@ export async function runEval(
       }
     } catch (error) {
       errors += 1;
-      console.error(`case ${id}: ${error instanceof Error ? error.message : String(error)}`);
+      if (error instanceof CascadeError) {
+        cascadeCases.push({
+          case_index: index + 1,
+          call_id: error.call_id,
+          attempts: error.attempts,
+          winner_index: null,
+          error: error.reason,
+        });
+        console.error(`case ${id}: ${error.message}`);
+      } else {
+        const message = cascade
+          ? "evaluation failed"
+          : error instanceof Error
+            ? error.message
+            : String(error);
+        console.error(`case ${id}: ${message}`);
+      }
     }
   }
 
   const report: Record<string, unknown> = {
     file,
-    model,
+    model: cascade ? "cascade" : model,
     cases: cases.length,
     errors,
     questions: Object.fromEntries(
@@ -183,6 +234,7 @@ export async function runEval(
     near_threshold: nearThreshold,
     cache: cache?.stats(),
   };
+  if (cascade) report.cascade_cases = cascadeCases;
   if (sweep) report.sweep = sweepFactor(sweep, predictions);
   await finishEval(report, options.report, errors);
 }
@@ -212,7 +264,7 @@ function parseJsonl(text: string, what: string, def: Definition): EvalCase[] {
     try {
       parsed = JSON.parse(line) as unknown;
     } catch (error) {
-      errors.push(`${what}:${i + 1}: ${error instanceof Error ? error.message : String(error)}`);
+      errors.push(`${what}:${i + 1}: ${jsonParseMessage(error, def.providerPlan !== undefined)}`);
       continue;
     }
     const validation = validateCase(parsed, def);
@@ -242,11 +294,13 @@ function validateCase(value: unknown, def: Definition): string[] {
   }
 
   if (Object.hasOwn(value, "assets")) {
-    try {
-      validateAssets(value.assets);
-    } catch (error) {
-      errors.push(error instanceof Error ? error.message : String(error));
-    }
+    if (def.providerPlan) errors.push("cascade-unsupported: cascade does not support assets");
+    else
+      try {
+        validateAssets(value.assets);
+      } catch (error) {
+        errors.push(error instanceof Error ? error.message : String(error));
+      }
   }
 
   if (Object.hasOwn(value, "labels")) {
