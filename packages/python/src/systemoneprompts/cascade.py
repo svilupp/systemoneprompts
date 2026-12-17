@@ -357,7 +357,9 @@ def _portable_answers(answers: dict[str, dict[str, Any]]) -> dict[str, Any]:
 class CascadeClient:
     """A reusable async context that owns one HTTP pool per plan entry.
 
-    Accepts `{"models": [{"provider", "model"}], "timeout_ms"}` or a generated `provider_plan`.
+    Accepts a literal such as
+    `{"models": [{"provider": "typesafe", "model": "jev-1.16.0"}], "timeout_ms": 1000}`
+    or a generated `provider_plan`.
     """
 
     def __init__(

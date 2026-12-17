@@ -108,6 +108,7 @@ function readEntry(entry: unknown): CascadeEntry | string {
   const hasName = Object.hasOwn(entry, "name");
   if (hasProvider && hasName && Object.hasOwn(entry, "model"))
     return "cannot combine provider, name and model";
+  if (!hasProvider && !hasName) return "requires a supported provider name";
   const provider = hasProvider ? entry.provider : entry.name;
   if (!isCascadeProvider(provider))
     return hasProvider ? "requires a supported provider" : "requires a supported provider name";
