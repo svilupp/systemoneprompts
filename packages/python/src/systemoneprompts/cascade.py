@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx2
+from httpcore2 import AsyncNetworkStream
 from httpcore2 import RemoteProtocolError as CoreRemoteProtocolError
 
 from .assets import asset_references
@@ -125,6 +126,8 @@ class _Attempt:
     caller: asyncio.Task[Any]
     initial_cancellations: int
     response_started: bool = False
+    reading_headers: bool = False
+    empty_eof: bool = False
 
     def check_cancellation(self) -> None:
         if self.caller.cancelling() > self.initial_cancellations:
@@ -239,6 +242,43 @@ async def _before_send(request: httpx2.Request) -> None:
         raise TimeoutError("cascade attempt timed out")
     # Encode and request setup consumed some of the original transport timeout.
     request.extensions["timeout"] = dict.fromkeys(("connect", "read", "write", "pool"), remaining / 1_000_000_000)
+    request.extensions["trace"] = _observe_httpcore
+
+
+async def _observe_httpcore(event: str, info: dict[str, Any]) -> None:
+    if event == "http11.receive_response_headers.started":
+        # Ignore proxy CONNECT headers and other connection setup traffic.
+        _active_attempt.get().reading_headers = info["request"].method == b"POST"
+    elif event in ("http11.receive_response_headers.complete", "http11.receive_response_headers.failed"):
+        _active_attempt.get().reading_headers = False
+    elif event.endswith((".connect_tcp.complete", ".connect_unix_socket.complete", ".start_tls.complete")):
+        stream = info.get("return_value")
+        if isinstance(stream, AsyncNetworkStream):
+            _observe_stream(stream)
+
+
+def _observe_stream(stream: AsyncNetworkStream) -> None:
+    read = stream.read
+    if getattr(read, "_cascade_observed", False):
+        return
+
+    async def observed_read(max_bytes: int, timeout: float | None = None) -> bytes:
+        data = await read(max_bytes, timeout)
+        # A pooled stream may be serving a different attempt from the one that opened it.
+        attempt = _active_attempt.get(None)
+        if attempt is not None and attempt.reading_headers:
+            if data:
+                attempt.response_started = True
+            else:
+                attempt.empty_eof = True
+        return data
+
+    setattr(observed_read, "_cascade_observed", True)
+    try:
+        stream.read = observed_read  # type: ignore[method-assign]
+    except (AttributeError, TypeError):
+        # Without a read observer, an ambiguous protocol error stays terminal.
+        pass
 
 
 async def _response_headers(response: httpx2.Response) -> None:
@@ -253,7 +293,9 @@ async def _response_headers(response: httpx2.Response) -> None:
         raise status
 
 
-def _classify(error: Exception, response_started: bool = False) -> tuple[FailureReason, int | None]:
+def _classify(
+    error: Exception, response_started: bool = False, *, empty_eof: bool = False,
+) -> tuple[FailureReason, int | None]:
     if isinstance(error, _WireStatus):
         return "http", error.status
     if isinstance(error, (OpenAIDecisionsError, DecisionsError)):
@@ -274,7 +316,8 @@ def _classify(error: Exception, response_started: bool = False) -> tuple[Failure
             core = cause.__cause__
             # HTTPcore raises pre-header EOF directly. A parser failure can survive as suppressed context.
             if (
-                not response_started
+                empty_eof
+                and not response_started
                 and isinstance(core, CoreRemoteProtocolError)
                 and (cause.__context__ is None or cause.__context__ is core)
                 and core.__cause__ is None
@@ -449,7 +492,7 @@ class CascadeClient:
             if start >= end:
                 raise CascadeError(call_id, attempts, "budget", causes)
             deadline = min(start + self._timeout_ns, end)
-            outcome, response_started = await self._attempt(client, state, snapshot, deadline)
+            outcome, observed = await self._attempt(client, state, snapshot, deadline)
             completed = monotonic_ns()
             if not isinstance(outcome, Exception) and completed >= deadline:
                 outcome = TimeoutError("cascade attempt timed out")
@@ -465,7 +508,7 @@ class CascadeClient:
                     "call_id": call_id, "attempts": attempts,
                 }
 
-            reason, status = _classify(outcome, response_started)
+            reason, status = _classify(outcome, observed.response_started, empty_eof=observed.empty_eof)
             attempt["outcome"] = "failed"
             attempt["reason"] = reason
             if status is not None:
@@ -489,7 +532,7 @@ class CascadeClient:
 
     async def _attempt(
         self, client: Any, state: Any, questions: dict[str, Any], deadline: int,
-    ) -> tuple[dict[str, Any] | Exception, bool]:
+    ) -> tuple[dict[str, Any] | Exception, _Attempt]:
         loop = asyncio.get_running_loop()
         caller = asyncio.current_task()
         assert caller is not None
@@ -524,13 +567,13 @@ class CascadeClient:
         try:
             await asyncio.wait((task, header), timeout=max(0, deadline - monotonic_ns()) / 1_000_000_000, return_when=asyncio.FIRST_COMPLETED)
             if header.done():
-                return header.result(), attempt.response_started
+                return header.result(), attempt
             if monotonic_ns() >= deadline or not task.done():
-                return timeout, attempt.response_started
+                return timeout, attempt
             try:
-                return task.result(), attempt.response_started
+                return task.result(), attempt
             except Exception as error:
-                return error, attempt.response_started
+                return error, attempt
         finally:
             if not header.done():
                 header.cancel()

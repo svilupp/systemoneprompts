@@ -13,7 +13,7 @@ from uuid import UUID
 import httpx2
 import pytest
 from h11 import RemoteProtocolError as ParserError
-from httpcore2 import AsyncMockBackend
+from httpcore2 import AsyncMockBackend, AsyncMockStream
 from httpcore2 import RemoteProtocolError as CoreRemoteProtocolError
 
 import systemoneprompts.cascade as cascade_module
@@ -354,15 +354,15 @@ def test_cascade_network_and_timeout_causes_are_typed(monkeypatch, caplog, cause
     assert "-secret" not in caplog.text
 
 
-@pytest.mark.parametrize(("wire", "headers", "reason"), [
-    ("direct", False, "network"),
-    ("parser", False, "response"),
-    ("parser-context", False, "response"),
-    ("parser", True, "response"),
-    ("direct", True, "response"),
-    ("ambiguous", False, "response"),
+@pytest.mark.parametrize(("wire", "headers"), [
+    ("direct", False),
+    ("parser", False),
+    ("parser-context", False),
+    ("parser", True),
+    ("direct", True),
+    ("ambiguous", False),
 ])
-def test_cascade_requires_transport_evidence_for_protocol_failures(monkeypatch, caplog, wire, headers, reason):
+def test_cascade_requires_transport_evidence_for_protocol_failures(monkeypatch, caplog, wire, headers):
     calls = []
     error = httpx2.RemoteProtocolError("wire-secret")
     if wire in ("direct", "parser", "parser-context"):
@@ -391,39 +391,48 @@ def test_cascade_requires_transport_evidence_for_protocol_failures(monkeypatch, 
 
     async def run():
         async with CascadeClient(NATIVE_PLAN, environ=ENV) as client:
-            if reason == "network":
-                assert len((await client.system_one(**REQUEST))["attempts"]) == 2
-            else:
-                with pytest.raises(CascadeError, match="terminal"):
-                    await client.system_one(**REQUEST)
+            with pytest.raises(CascadeError, match="terminal"):
+                await client.system_one(**REQUEST)
 
     asyncio.run(run())
     [event] = events(caplog)
-    assert event["reason"] == reason and "status" not in event
+    assert event["reason"] == "response" and "status" not in event
     assert "wire-secret" not in caplog.text
-    assert len(calls) == (2 if reason == "network" else 1)
+    assert len(calls) == 1
 
 
-@pytest.mark.parametrize("wire", [
-    b"HTTP/1.1 XXX\r\n\r\n",
-    b"HTTP/1.1 403 Forbidden\r\nInvalid-Header\r\n\r\n",
-    b"",
-], ids=["malformed-status", "malformed-headers", "empty-eof"])
-def test_cascade_classifies_httpcore_header_failures(monkeypatch, caplog, wire):
+@pytest.mark.parametrize(("wire", "reuse"), [
+    pytest.param(b"HTTP/1.1 XXX\r\n\r\n", False, id="malformed-status"),
+    pytest.param(b"HTTP/1.1 403 Forbidden\r\nInvalid-Header\r\n\r\n", False, id="malformed-headers"),
+    pytest.param(b"HTTP/1.1 403 Forbidden\r\nInvalid-Header\r\n", False, id="truncated-headers"),
+    pytest.param(b"HTTP/1.1 403 Forbidden\r\nInvalid-Header\r\n", True, id="truncated-headers-reused"),
+    pytest.param(b"", False, id="empty-eof"),
+    pytest.param(b"", True, id="empty-eof-reused"),
+])
+def test_cascade_classifies_httpcore_header_failures(monkeypatch, caplog, wire, reuse):
     original_client = httpx2.AsyncClient
     connections = []
     transports = []
     body = json.dumps(NATIVE).encode()
     success = b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(body) + body
 
+    class BeforeTLS(AsyncMockStream):
+        def __init__(self, secured):
+            super().__init__([])
+            self.secured = secured
+
+        async def start_tls(self, *args, **kwargs):
+            return self.secured
+
     class Backend(AsyncMockBackend):
         async def connect_tcp(self, host, *args, **kwargs):
             connections.append(host)
-            return await super().connect_tcp(host, *args, **kwargs)
+            return BeforeTLS(await super().connect_tcp(host, *args, **kwargs))
 
     def make_client(**kwargs):
         transport = httpx2.AsyncHTTPTransport(trust_env=False)
-        transport._pool._network_backend = Backend([success] if transports else [wire])
+        primary = [success, wire] if reuse else [wire]
+        transport._pool._network_backend = Backend([success] if transports else primary)
         transports.append(transport)
         return original_client(transport=transport, trust_env=False, **kwargs)
 
@@ -431,6 +440,8 @@ def test_cascade_classifies_httpcore_header_failures(monkeypatch, caplog, wire):
 
     async def run():
         async with CascadeClient(NATIVE_PLAN, environ=ENV) as client:
+            if reuse:
+                assert len((await client.system_one(**REQUEST))["attempts"]) == 1
             if wire:
                 with pytest.raises(CascadeError, match="terminal"):
                     await client.system_one(**REQUEST)
