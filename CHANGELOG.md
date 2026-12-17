@@ -5,40 +5,43 @@
 ### Added
 
 - Ordered model fallback with a root `[cascade]` table. Each `models` entry
-  names a `provider` and an optional exact `model`; omit `model` for that
-  provider's default. A model ID never selects a provider. Inline arrays,
-  `[[cascade.models]]` and dotted keys are equivalent.
-- `CascadeClient` in both packages runs a generated plan or a
-  `{ models, timeoutMs }` literal (`timeout_ms` in Python). The first valid
-  response wins. Timeouts, network failures and HTTP 408, 429 and 5xx move to
-  the next entry; other errors stop the call.
-- `timeout_ms` bounds each attempt (default 10000 ms) with no inner retries.
-  Every failed attempt logs a redacted `cascade.attempt_failed` ERROR event.
-  Results, `run --json`, `CascadeError` and eval reports carry a `call_id` and
-  ordered attempt history.
+  names a `provider` and an optional exact `model`. Without `model`, the
+  provider's default applies. A model ID never selects a provider. Inline
+  arrays, `[[cascade.models]]` and dotted keys are equivalent.
+- `CascadeClient` in both packages runs a generated plan or a literal plan
+  with `models` and a timeout (`timeoutMs` in TypeScript, `timeout_ms` in
+  Python).
+  The first valid response wins. Timeouts, network failures and HTTP 408, 429
+  and 5xx move to the next entry. Other errors stop the call.
+- TOML `timeout_ms` bounds each attempt. The default is 10000 ms, with no
+  inner retries. Every failed attempt logs a redacted `cascade.attempt_failed`
+  ERROR event. Results, `run --json`, `CascadeError` and eval reports include
+  a `call_id` and the ordered attempt history.
 
 ### Changed
 
-- Native TypeSafe calls without a model pin, including unpinned `typesafe`
-  cascade entries, request `jev-1.16.0` instead of `jev-latest`. TOML `model`,
-  `--model`, `TYPESAFE_MODEL` and `TYPESAFE_DEFAULT_MODEL` still override it.
-  Pin `jev-latest` to keep following the alias.
-- The root `cascade` key is reserved. Scalar `cascade` metadata is now a
-  `cascade-entry` error. A root `[cascade]` cannot be combined with root
-  `provider`, `model` or `base_url`, or CLI routing flags (`cascade-conflict`).
-- Cascades accept text and JSON only: assets, Box and the development cache
-  are rejected (`cascade-unsupported`).
+- Unpinned native TypeSafe calls request `jev-1.16.0` instead of `jev-latest`.
+  `TYPESAFE_DEFAULT_MODEL` still changes this default, and the CLI also reads
+  `TYPESAFE_MODEL`. Both apply to unpinned `typesafe` cascade entries. Pin
+  `jev-latest` to keep following the alias.
+- Root TOML `model` and `--model` apply to single-provider calls only. A
+  cascade rejects them. Pin `model` on each cascade entry instead.
+- The root `cascade` key is reserved. Scalar `cascade` metadata is now an
+  error. A root `[cascade]` cannot be combined with root `provider`, `model` or
+  `base_url`, or with CLI `--provider`, `--model` or `--base-url`.
+- Cascades accept text and JSON state. Assets, Box questions and the
+  development cache are not supported.
 
 ### Compatibility
 
-- `[provider]` tables with `cascade = [{ name = "...", model = "..." }]` keep
-  working and normalize to the same generated plan. In either list, `name` is
-  the provider when `provider` is absent and an alias for `model` when
-  `provider` is present. `provider`, `name` and `model` together are rejected.
-- Generated `providerPlan` / `provider_plan` keep their `cascade` of
-  `{ name, model }` entries, so existing consumers compile unchanged.
-- Upgrade every reader before adopting `[cascade]`. 0.4.0 warns about the
-  unknown table and calls the default provider instead.
+- Existing `[provider]` tables with a `cascade` list keep working. Both lists
+  accept the same entries. Without `provider`, `name` selects the provider.
+  With `provider`, `name` supplies the model ID. Using all three keys is an
+  error.
+- Generated `providerPlan` and `provider_plan` keep their existing shape, so
+  current consumers work unchanged.
+- Upgrade every reader before adopting `[cascade]`. Version 0.4.0 ignores the
+  table with a warning and calls the default provider.
 
 ## 0.4.0 - 2026-12-16
 
