@@ -369,7 +369,7 @@ test("preferred models table and literal match the legacy plan and locate prefli
       }),
     );
 
-  delete process.env.OPENROUTER_API_KEY;
+  process.env.OPENROUTER_API_KEY = "";
   const tables = definition("models-array-tables");
   const routed = parseDefinition(
     "[cascade]\ntimeout_ms = 500\n[[cascade.models]]\nprovider = 'typesafe'\n" +
