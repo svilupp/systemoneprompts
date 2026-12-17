@@ -60,6 +60,12 @@ export function emitGenerated(
   );
   lines.push("");
   lines.push(`export const meta = ${emitValue(metaObject(def))} as const;`);
+  if (def.providerPlan) {
+    lines.push(`import type { CascadePlan } from "systemoneprompts";`);
+    lines.push(
+      `export const providerPlan = ${emitValue(def.providerPlan)} as const satisfies CascadePlan;`,
+    );
+  }
   if (Object.keys(def.assets).length) {
     const manifest = options.assetManifest ?? { version: 1, assets: {} };
     const runtimeIds = Object.entries(def.assets)

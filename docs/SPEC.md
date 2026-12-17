@@ -12,7 +12,8 @@ must preserve the same behavior.
 
 ## Providers
 
-TOML `provider` and CLI `--provider` select one of five backends.
+A scalar TOML `provider` or CLI `--provider` selects one of five backends.
+The optional table form orders multiple calls as a [model cascade](#model-cascades).
 
 - `typesafe`: `TypeSafeClient`, native TypeSafe API, `TYPESAFE_API_KEY`.
   The base URL is `https://api.typesafe.ai` (`TYPESAFE_BASE_URL` overrides it).
@@ -33,7 +34,7 @@ TOML `provider` and CLI `--provider` select one of five backends.
   `clef-2`, `clef-flash`, and all three full catalog IDs are supported.
   The run base URL is `https://api.cloudflare.com/client/v4/accounts/<account>/ai/run`.
 
-Selection is CLI > TOML > `typesafe`. An explicit model pin survives provider
+Single-provider selection is CLI > TOML > `typesafe`. An explicit model pin survives provider
 selection. TOML `base_url` and CLI `--base-url` override the selected endpoint;
 credentials stay outside definitions. Provider limits and cache scopes are
 specified below.
@@ -42,13 +43,119 @@ Legacy `TypeSafeClient` Cloudflare mode remains separate: in `typesafe` mode,
 `CLOUDFLARE_ACCOUNT_ID` selects the fixed `typesafe/jev` catalog model. It requires
 string-only Score levels and cannot be combined with a custom TypeSafe base URL.
 
+## Model cascades
+
+Use a `[provider]` table in place of a scalar provider to try one or more
+models in order. The same sequence applies to the entire set of questions.
+
+```toml
+[provider]
+timeout_ms = 1000
+cascade = [
+  { name = "openai", model = "gpt-6-luna" },
+  { name = "gemini", model = "gemini-decision-2" },
+  { name = "cloudflare", model = "clef-2" },
+]
+```
+
+### Configuration
+
+- Require a nonempty `cascade` array of tables. Each must contain a `name`
+  from the five providers above and may contain a nonblank `model`. Trim
+  pins and resolve omitted models independently. Repeating a provider
+  with a different model is valid. One entry sets a deadline for a single model.
+- `timeout_ms` applies to each entry and defaults to 10000. Accept integer-valued
+  numbers from 1 to 2147483647. Reject booleans and a total budget above
+  9007199254740991 ms (`cascade-timeout`).
+- Use `provider-value` for a table missing `cascade`. Invalid lists, entries
+  and unexpected fields, including per-entry timeouts, yield `cascade-entry`.
+  Root `model` and `base_url`, CLI `--provider`, `--model`, `--base-url` and
+  per-call model overrides conflict with a cascade (`cascade-conflict`).
+- Use the provider's existing credentials and environment endpoint. The CLI
+  loads dotenv. Applications supply the environment themselves. In a cascade,
+  `typesafe` selects native TypeSafe even when `CLOUDFLARE_ACCOUNT_ID` is set.
+  Each destination must be allowed to receive the whole request. Never forward
+  one provider's credentials to another or follow redirects.
+- Cascades accept text and JSON. Assets, Box, experimental image flags and
+  the development cache (`--cache` or `--cache-root`) are unsupported
+  (`cascade-unsupported`). Python's offline `run --answers` still makes no calls.
+
+The parsers and generated modules expose `providerPlan` (TypeScript, with
+`timeoutMs`) or `provider_plan` (Python, with `timeout_ms`) for this form.
+The ordered plan stays separate from scalar metadata. Both package roots
+export `CascadeClient`, which accepts a generated or literal plan. In Python
+use `async with CascadeClient(provider_plan) as client` to own the async HTTP
+pools. A client can serve concurrent calls. Every call starts at position one.
+
+### Execution and failure
+
+Check and generation stay offline. Validate the entire route, including all
+credentials, endpoints and provider-specific request limits, before the first
+send. Preflight errors produce a diagnostic without an attempt log. Validate
+all eval inputs before dispatch. Each attempt uses the original input snapshot
+and the selected provider's encoding. Neither the plan nor `[data]` is sent.
+
+For N entries with timeout T, the overall deadline is dispatch time plus N × T.
+Use a monotonic clock. An attempt expires at the earlier of its own start plus T
+or the overall deadline. Disable inner retries and backoff. Advance immediately
+after an eligible failure, without transferring spare time to later entries.
+Three 1000 ms entries allow 3000 ms of scheduled waiting per call. Preflight,
+scheduling stalls, cleanup and output may add wall time. Cancel local work on
+expiry and ignore late results. Remote processing and charges may continue.
+
+- Caller cancellation takes priority and ends the sequence. Use an abort
+  signal in TypeScript or task cancellation in Python.
+- Act on a non-2xx status when headers arrive, without waiting for the body.
+  HTTP 408, 429 and 5xx, timeouts and identified network failures advance
+  to the next entry if time remains. Other statuses stop the call.
+- A 2xx body must arrive and pass validation before the deadline. Refusals,
+  blocked, partial or malformed responses and unexpected errors stop the call.
+  Native TypeSafe and OpenRouter also require exact answer IDs and types,
+  complete bounded distributions, original Score legends, a nonblank model
+  and nonnegative integer token counts before normalization.
+- Return the first valid result, even with low confidence. Compute factors
+  once on those answers. Never combine providers' answers, recalibrate scores
+  or retry a factor or callback failure.
+
+### Results and diagnostics
+
+Cascade results and `run --json` include the winner's `model`, `answers` and
+`usage`, plus a per-call UUID `call_id` and ordered `attempts`. Usage covers
+only the winner. An attempt records one-based `index`, `provider`,
+`requested_model` and whole `elapsed_ms` rounded down. A successful attempt
+has `outcome = "success"` and `reported_model`. A failed attempt has
+`outcome = "failed"` and `reason` of `http`, `network`, `timeout`, `refusal`,
+`response` or `unexpected`. Only an HTTP error includes numeric `status`.
+Omit inapplicable fields.
+
+Emit one JSON error per failed attempt, including recovered failures. Use
+`console.error` or the `systemoneprompts.cascade` Python logger at ERROR.
+CLI logs go to stderr. Each event includes the failed attempt fields,
+`level = "ERROR"`, `event = "cascade.attempt_failed"`, `call_id`, `timeout_ms`
+and `will_advance` indicating the decision at that instant. Never log raw
+errors, bodies, URLs, headers, credentials, questions or state. Replace model
+IDs outside the full pattern `[A-Za-z0-9_@~./+-]{1,128}` with `[redacted]`
+in attempt summaries.
+
+`CascadeError` carries `call_id`, `attempts`, ordered original `causes` for
+programmatic inspection and `reason` of `terminal`, `exhausted` or `budget`
+(no time left to start another entry). Do not serialize the causes.
+A recovered CLI call succeeds. An unrecovered failure exits 1.
+
+Eval reports use `model = "cascade"` and ordered `cascade_cases` with one-based
+`case_index`, `call_id`, `attempts`, nullable one-based `winner_index` and
+`error` (null, the cascade error reason or `factor`). Factor errors retain the
+winner. Each case gets a fresh budget. Metrics and threshold sweeps describe
+the policy as a whole. Use one-entry runs for model-specific calibration.
+
 ## Definition shape
 
 A definition is a TOML document with optional scalar metadata (`title`,
-`version`, `description`, `model`, `provider`, `base_url`, plus other scalar keys) and four recognized
-tables: `[requires]`, `[questions]`, `[factors]`, optional `[assets]`, and optional `[data]`. Unknown top-level tables
+`version`, `description`, `model`, `provider`, `base_url`, plus other scalar keys) and recognized
+tables `[requires]`, `[questions]`, `[factors]`, `[assets]`, `[data]` and the
+optional `[provider]` form described above. Unknown top-level tables
 produce warnings and are not silently interpreted. `model` is an optional
-non-empty string; a blank model is an error. `provider` is optional and must be
+non-empty string; a blank model is an error. A scalar `provider` must be
 exactly `"typesafe"`, `"openai"`, `"cloudflare"`, `"gemini"`, or `"openrouter"`; invalid values produce a positioned
 `provider-value` error. The parser exposes `Definition.provider` and preserves
 valid selection in `meta.provider`. Omitting it preserves existing behavior.

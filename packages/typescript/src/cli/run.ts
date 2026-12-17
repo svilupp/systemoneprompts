@@ -1,4 +1,5 @@
 import { validateAssetReferences, validateAssets } from "../assets.js";
+import { safeModelID } from "../cascade.js";
 import { createFactorEvaluator } from "../factors/evaluate.js";
 import { loadAssets } from "../file-assets.js";
 import type { Assets } from "../native.js";
@@ -25,25 +26,29 @@ export async function runRun(
     );
   }
   const def = await loadChecked(file);
+  const cascade = def.providerPlan ? createClient(def, options) : undefined;
 
   const stateText = options.state ? await readText(options.state) : await readStdin();
   const state = parseJson(stateText, options.state ?? "<stdin>");
   const assertState: StateAssert = createStateAssert(def.requires);
   assertState(state);
 
-  const runtimeAssets = options.assets
-    ? parseJson(await readText(options.assets), options.assets)
-    : undefined;
-  if (runtimeAssets !== undefined) validateAssets(runtimeAssets);
-  const assets = await loadAssets(def, { runtimeAssets: runtimeAssets as Assets | undefined });
-  validateAssetReferences(state, def.questions, assets);
+  let assets: Assets | undefined;
+  if (!cascade) {
+    const runtimeAssets = options.assets
+      ? parseJson(await readText(options.assets), options.assets)
+      : undefined;
+    if (runtimeAssets !== undefined) validateAssets(runtimeAssets);
+    assets = await loadAssets(def, { runtimeAssets: runtimeAssets as Assets | undefined });
+    validateAssetReferences(state, def.questions, assets);
+  }
 
-  const { client, model, cache } = createClient(def, options);
+  const { client, model, cache } = cascade ?? createClient(def, options);
   const response = await client.systemOne({
     state,
-    ...(Object.keys(assets).length ? { assets } : {}),
+    ...(assets && Object.keys(assets).length ? { assets } : {}),
     questions: def.questions,
-    model,
+    ...(model !== undefined ? { model } : {}),
   });
   const factors = createFactorEvaluator(def.factorDefinitions)(response.answers);
   const cacheStats = cache?.stats();
@@ -57,6 +62,9 @@ export async function runRun(
           factors,
           usage: response.usage,
           cache: cacheStats,
+          ...(cascade && "call_id" in response && "attempts" in response
+            ? { call_id: response.call_id, attempts: response.attempts }
+            : {}),
         },
         null,
         2,
@@ -65,7 +73,7 @@ export async function runRun(
     return;
   }
 
-  console.log(`model  ${response.model}`);
+  console.log(`model  ${cascade ? safeModelID(response.model) : response.model}`);
   if (def.meta.title) console.log(`title  ${def.meta.title}`);
   console.log("");
   console.log("answers");

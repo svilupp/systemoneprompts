@@ -1,0 +1,19 @@
+title = "Urgent ticket with model fallback"
+
+[provider]
+timeout_ms = 1000
+cascade = [
+  { name = "openai", model = "gpt-6-luna" },
+  { name = "gemini", model = "gemini-decision-2" },
+  { name = "cloudflare", model = "clef-2" },
+]
+
+[requires]
+"ticket.message" = "string"
+
+[questions.urgent]
+type = "noul"
+instructions = "Does `ticket.message` describe a problem that needs attention today?"
+
+[factors]
+escalate = { ref = "urgent", noul = { gte = 0.8 } }

@@ -16,14 +16,16 @@ from .cache import (
     default_cache_dir,
     transport_headers,
 )
+from .cascade import CascadeClient
 from .client import TypeSafeClient, TypeSafeClientError
 from .cloudflare import create_cloudflare_transport
 from .cloudflare_decisions import CloudflareDecisionsClient, CloudflareDecisionsError
 from .cloudflare_dev import create_cached_cloudflare_decisions_client
-from .definition import Definition
+from .definition import Definition, check_definition
 from .dev import create_cached_gemini_decisions_client, create_cached_openai_decisions_client
-from .diagnostics import SystemOnePromptsError, diagnostic
+from .diagnostics import SystemOnePromptsError, diagnostic, errors_of
 from .gemini_decisions import GEMINI_MODEL, GeminiDecisionsClient, GeminiDecisionsError
+from .locate import locate, locate_provider
 from .model import read_env_model, resolve_model
 from .openai_decisions import OpenAIDecisionsClient, OpenAIDecisionsError
 from .openrouter import openrouter_base_url, openrouter_cache_dir
@@ -32,9 +34,9 @@ from .patterns import SystemOneClient
 
 class ClientConstruction(TypedDict):
     client: SystemOneClient
-    model: str
+    model: str | None
     cache: CachingFetch | None
-    raw: TypeSafeClient | OpenAIDecisionsClient | CloudflareDecisionsClient | GeminiDecisionsClient
+    raw: TypeSafeClient | OpenAIDecisionsClient | CloudflareDecisionsClient | GeminiDecisionsClient | CascadeClient
 
 
 class LiveClientError(SystemOnePromptsError):
@@ -146,8 +148,10 @@ def create_client(
     cache_dir: str | None = None,
     cache_root: str | None = None,
     cache_fetch: Any = None,
+    experimental_images: bool = False,
+    assets: str | None = None,
 ) -> ClientConstruction:
-    """Build a live client. Invalid definitions/state must be checked by the caller first.
+    """Build a live client. State must be checked by the caller first.
 
     With `cache=True`, requests flow through the canonical per-question cache.
     TypeSafe misses use `cache_fetch`, the caller's `transport`, or a fresh
@@ -155,6 +159,28 @@ def create_client(
     with caching. OpenAI wraps its raw client with the dev cache factory and
     supports caller-owned HTTP clients. `cache_fetch` is TypeSafe-only.
     """
+    errors = errors_of(check_definition(definition))
+    if errors:
+        raise SystemOnePromptsError(errors)
+    if definition.provider_plan is not None:
+        index = definition.source_index
+        location = locate(index, table="provider", key="provider")
+        if any(value is not None for value in (
+            provider, model, base_url, definition.provider, definition.model, definition.base_url,
+        )):
+            raise LiveClientError(diagnostic("error", "cascade-conflict", "cascade-conflict: cascade cannot be combined with --provider, --model, or --base-url", location))
+        if cache or experimental_images or any(value is not None for value in (
+            cache_root, cache_dir, cache_fetch, assets, transport, http_client,
+        )):
+            raise LiveClientError(diagnostic("error", "cascade-unsupported", "cascade-unsupported: cascade does not support cache, image options or shared HTTP transports", location))
+        cascade = CascadeClient(
+            definition.provider_plan,
+            environ=env,
+            type_safe_default_model=read_env_model(env),
+            location=lambda position: locate_provider(index, "cascade", position),
+            question_location=locate(index, table="questions"),
+        )
+        return {"client": cascade, "model": None, "cache": None, "raw": cascade}
     load_dotenv()
     selected = provider if provider is not None else definition.provider or "typesafe"
     if selected not in ("typesafe", "openai", "cloudflare", "gemini", "openrouter"):

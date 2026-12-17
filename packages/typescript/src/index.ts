@@ -13,6 +13,14 @@ export {
 } from "./answers.js";
 export { assetReferences, IMAGE_OPT_IN_HEADER, validateAssets } from "./assets.js";
 export {
+  type CascadeAttempt,
+  CascadeClient,
+  CascadeError,
+  type CascadeErrorReason,
+  type CascadeResult,
+} from "./cascade.js";
+export type { CascadeEntry, CascadePlan, CascadeProvider } from "./cascade-plan.js";
+export {
   DEFAULT_BASE_URL,
   DEFAULT_TIMEOUT_MS,
   type SystemOneCallOptions,

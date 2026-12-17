@@ -201,6 +201,24 @@ def main() -> int:
                 cwd=workspace,
                 check=True,
             )
+            cascade = ROOT / "examples" / "14-model-cascade" / "ticket.toml"
+            subprocess.run(
+                [str(python), "-m", "systemoneprompts", "generate", str(cascade), "--out", str(workspace)],
+                cwd=workspace,
+                check=True,
+            )
+            subprocess.run(
+                [str(python), "-c", (
+                    "from systemoneprompts import CascadeClient, CascadeError, CascadePlan\n"
+                    "from ticket_generated import provider_plan, questions, evaluate_factors\n"
+                    "assert provider_plan['timeout_ms'] == 1000\n"
+                    "assert [e['name'] for e in provider_plan['cascade']] == ['openai', 'gemini', 'cloudflare']\n"
+                    "assert questions['urgent']['type'] == 'noul'\n"
+                    "assert evaluate_factors({'urgent': {'type': 'noul', 'noul': 0.9}})['escalate']\n"
+                )],
+                cwd=workspace,
+                check=True,
+            )
     return 0
 
 

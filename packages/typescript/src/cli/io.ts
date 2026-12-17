@@ -1,10 +1,19 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { CascadeClient } from "../cascade.js";
 import { TypeSafeClient } from "../client.js";
 import { createCloudflareFetch } from "../cloudflare.js";
 import { CloudflareDecisionsClient } from "../cloudflare-decisions.js";
 import { checkDefinition } from "../definition/check.js";
-import { type Diagnostic, formatDiagnostic, hasErrors } from "../definition/diagnostics.js";
+import {
+  type Diagnostic,
+  diagnostic,
+  errorsOf,
+  formatDiagnostic,
+  hasErrors,
+  SystemOnePromptsError,
+} from "../definition/diagnostics.js";
+import { locate, locateProvider } from "../definition/locate.js";
 import { parseDefinition } from "../definition/parse.js";
 import type { Definition } from "../definition/schema.js";
 import { type CachingFetch, createCachingFetch } from "../dev/cache.js";
@@ -68,8 +77,52 @@ export function createClient(
     cacheRoot?: string;
     baseURL?: string;
     experimentalImages?: boolean;
+    assets?: string;
   },
-): { client: SystemOneClient; model: string; cache?: CachingFetch } {
+): { client: SystemOneClient; model?: string; cache?: CachingFetch } {
+  const errors = errorsOf(checkDefinition(def));
+  if (errors.length > 0) throw new SystemOnePromptsError(errors);
+  if (def.providerPlan) {
+    const location = locate(def.source.index, { table: "provider", key: "provider" });
+    const conflict =
+      options.provider !== undefined ||
+      options.model !== undefined ||
+      options.baseURL !== undefined ||
+      def.provider !== undefined ||
+      def.model !== undefined ||
+      def.baseURL !== undefined;
+    if (conflict)
+      throw new SystemOnePromptsError(
+        diagnostic(
+          "error",
+          "cascade-conflict",
+          "cascade-conflict: cascade cannot be combined with --provider, --model, or --base-url",
+          location,
+        ),
+      );
+    if (
+      options.cache ||
+      options.cacheRoot !== undefined ||
+      options.experimentalImages ||
+      options.assets !== undefined
+    )
+      throw new SystemOnePromptsError(
+        diagnostic(
+          "error",
+          "cascade-unsupported",
+          "cascade-unsupported: cascade does not support cache or image options",
+          location,
+        ),
+      );
+    loadDotEnv();
+    return {
+      client: new CascadeClient(def.providerPlan, {
+        typeSafeDefaultModel: readEnvModel(),
+        location: (position) => locateProvider(def.source.index, "cascade", position),
+        questionLocation: locate(def.source.index, { table: "questions" }),
+      }),
+    };
+  }
   loadDotEnv();
   const provider = options.provider ?? def.provider ?? "typesafe";
   if (

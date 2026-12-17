@@ -140,11 +140,28 @@ async function smokeInstalled(label, consumer) {
     '[assets.photo]\npath="./photo.png"\n[questions.box]\ntype="box"\ninstructions="Find <asset:photo>"\n',
   );
   const generated = join(consumer.cwd, "generated");
+  const cascade = join(packageRoot, "examples", "14-model-cascade", "ticket.toml");
+  run("node", [cli, "generate", cascade, "--out", generated], consumer.cwd);
+  await writeFile(
+    join(generated, "cascade-smoke.ts"),
+    `import { CascadeClient } from "systemoneprompts";
+import { providerPlan, questions, evaluateFactors } from "./ticket.generated.js";
+
+if (providerPlan.timeoutMs !== 1000 || providerPlan.cascade.length !== 3) {
+  throw new Error("Generated cascade changed");
+}
+export async function decide(client = new CascadeClient(providerPlan)) {
+  const result = await client.systemOne({ state: { ticket: { message: "help" } }, questions });
+  return evaluateFactors(result.answers).escalate;
+}
+`,
+  );
   run("node", [cli, "generate", join(source, "vision.toml"), "--out", generated], consumer.cwd);
   run(
     join(packageRoot, "node_modules", ".bin", "tsc"),
     [
       join(generated, "vision.generated.ts"),
+      join(generated, "cascade-smoke.ts"),
       "--outDir",
       join(consumer.cwd, "dist"),
       "--module",
@@ -164,6 +181,9 @@ async function smokeInstalled(label, consumer) {
   );
   await rm(source, { recursive: true });
   await rm(generated, { recursive: true });
+  for (const runtime of ["node", "bun"]) {
+    run(runtime, [join(consumer.cwd, "dist", "cascade-smoke.js")], consumer.cwd);
+  }
   await writeFile(
     join(consumer.cwd, "vision-smoke.mjs"),
     'import {loadAssets} from "./dist/vision.generated.js"; const assets=await loadAssets(); if(assets["<asset:photo>"].type!=="image") throw new Error("relocated image failed"); console.log("relocated vision: ok");',

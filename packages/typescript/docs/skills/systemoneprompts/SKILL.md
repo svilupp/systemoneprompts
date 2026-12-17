@@ -116,7 +116,17 @@ answers. The TypeScript CLI has no `run --answers` option.
 
 ## Select a provider
 
-`check` and `generate` work offline. Live `run` and `eval` select CLI
+For ordered fallback, put `timeout_ms = 1000` and
+`cascade = [{name = "openai"}, {name = "gemini"}]` inside `[provider]`.
+Use only providers authorized to see the whole input and configure every key.
+Each entry gets one attempt. A timeout, network failure or HTTP 408, 429 or
+5xx can trigger the next. Inspect stderr and `attempts` even on success.
+Do not combine the table with root model or URL pins, CLI routing flags,
+caching, assets or Box. Pass the generated `providerPlan` to `new CascadeClient(providerPlan)`
+and call `systemOne({state, questions})`. Check thresholds with one model
+at a time before evaluating the cascade.
+
+`check` and `generate` work offline. For single providers, live `run` and `eval` select CLI
 `--provider`, then TOML `provider`, then `typesafe`. For programmatic calls,
 choose a client matching `meta.provider` and pass the generated questions,
 state and model. Generated modules do not construct a client.

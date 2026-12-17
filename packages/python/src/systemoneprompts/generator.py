@@ -101,6 +101,12 @@ def render_definition(definition: Definition, *, source_name: str | None = None,
         "evaluate_factors = cast(Callable[[Answers], Factors], create_factor_evaluator(factor_definitions))",
         "",
     ]
+    if definition.provider_plan is not None:
+        lines.extend([
+            "from systemoneprompts import CascadePlan",
+            f"provider_plan: CascadePlan = {emit_value(definition.provider_plan)}",
+            "",
+        ])
     if definition.assets:
         assert prepared_assets is not None
         lines.extend([

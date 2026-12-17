@@ -12,6 +12,8 @@ from .answers import (
     wire_questions,
 )
 from .assets import load_definition_assets, prepare_assets, validate_assets
+from .cascade import CascadeAttempt, CascadeClient, CascadeError, CascadeErrorReason, CascadeResult
+from .cascade_plan import CascadeEntry, CascadePlan, CascadeProvider
 from .client import BoxAnswer, BoxCoordinates
 from .cloudflare_decisions import CloudflareDecisionsClient, CloudflareDecisionsError
 from .definition import Definition, check_definition, load_definition, parse_definition
@@ -27,6 +29,14 @@ from .requirements import REQUIREMENT_TYPES, create_state_assert, parse_path
 __all__ = [
     "BoxAnswer",
     "BoxCoordinates",
+    "CascadeAttempt",
+    "CascadeClient",
+    "CascadeEntry",
+    "CascadeError",
+    "CascadeErrorReason",
+    "CascadePlan",
+    "CascadeProvider",
+    "CascadeResult",
     "load_definition_assets",
     "prepare_assets",
     "validate_assets",

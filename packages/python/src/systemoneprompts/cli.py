@@ -5,12 +5,16 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import logging
 import sys
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, NoReturn
 
 from .assets import load_definition_assets, prepare_assets, validate_assets
 from .cache import cache_stats, clear_cache, default_cache_dir
+from .cascade import CascadeClient, safe_model_id
 from .definition import check_definition, load_definition, parse_definition, read_source
 from .diagnostics import SystemOnePromptsError, format_diagnostic, has_errors
 from .evaluation import (
@@ -94,6 +98,33 @@ def _read_text(path: str) -> str:
 def _dump_json(value: Any) -> str:
     """`JSON.stringify(value, null, 2)`."""
     return js_json_dumps(value, indent=2)
+
+
+@asynccontextmanager
+async def _live_client(client: Any) -> AsyncIterator[Any]:
+    if not isinstance(client, CascadeClient):
+        yield client
+        return
+    logger = logging.getLogger("systemoneprompts.cascade")
+    previous = logger.handlers, logger.filters, logger.level, logger.propagate, logger.disabled
+    handler = logging.StreamHandler(sys.stderr)
+    logger.handlers = [handler]
+    logger.filters = []
+    logger.setLevel(logging.ERROR)
+    logger.propagate = False
+    logger.disabled = False
+    try:
+        async with client:
+            yield client
+    finally:
+        logger.handlers, logger.filters, level, logger.propagate, logger.disabled = previous
+        logger.setLevel(level)
+        handler.close()
+
+
+async def _send_run(client: Any, **request: Any) -> Any:
+    async with _live_client(client):
+        return await client.system_one(**request)
 
 
 def _check(paths: list[str], strict: bool) -> int:
@@ -219,6 +250,21 @@ def _run(
             "systemoneprompts run <file> --state s.json | <stdin> [--answers a.json] [--cache] [--json] [--cache-root dir] [--base-url url] [--model name] [--provider typesafe|openai|cloudflare|gemini|openrouter]"
         )
     definition = _load_checked(file)
+    from .provider import ClientConstruction, create_client, load_dotenv
+
+    def construct() -> ClientConstruction:
+        return create_client(
+            definition, cache=cache, model=model, provider=provider, cache_root=cache_root,
+            base_url=base_url, assets=assets, experimental_images=experimental_images,
+        )
+
+    created = None
+    if definition.provider_plan is not None and not answers:
+        load_dotenv()
+        try:
+            created = construct()
+        except SystemOnePromptsError as error:
+            return fail(str(error))
     try:
         state_text = sys.stdin.read() if not state or state == "-" else _read_text(state)
     except OSError as error:
@@ -245,25 +291,22 @@ def _run(
         print(_dump_json({"answers": supplied, "factors": factors}))
         return 0
 
-    from .provider import LiveClientError, create_client
-
-    created = None
     try:
-        bound = load_definition_assets(definition, _parse_json(_read_text(assets), assets) if assets else None)
-        validate_assets(bound, questions=definition.questions, state=payload)
-        _image_preflight(definition, bound, provider, experimental_images)
-        created = create_client(definition, cache=cache, model=model, provider=provider, cache_root=cache_root, base_url=base_url)
+        bound = {}
+        if created is None:
+            bound = load_definition_assets(definition, _parse_json(_read_text(assets), assets) if assets else None)
+            validate_assets(bound, questions=definition.questions, state=payload)
+            _image_preflight(definition, bound, provider, experimental_images)
+            created = construct()
         response = asyncio.run(
-            created["client"].system_one(
-                state=payload, questions=definition.questions, model=created["model"],
+            _send_run(
+                created["client"], state=payload, questions=definition.questions,
+                **({"model": created["model"]} if created["model"] is not None else {}),
                 **({"assets": bound} if bound else {}),
                 **({"headers": {"TypeSafe-Danger-Zone-Images": "true"}} if experimental_images else {})
             )
         )
         factors = create_factor_evaluator(definition.factor_definitions)(response["answers"])
-    except LiveClientError as error:
-        print(str(error), file=sys.stderr)
-        return 1
     except SystemOnePromptsError as error:
         print(str(error), file=sys.stderr)
         return 1
@@ -284,6 +327,8 @@ def _run(
             "factors": factors,
             "usage": response.get("usage"),
         }
+        if isinstance(created["client"], CascadeClient):
+            output.update(call_id=response["call_id"], attempts=response["attempts"])
         if cache_info is not None:
             # `JSON.stringify` drops the key entirely when no cache is active.
             output["cache"] = {
@@ -294,7 +339,8 @@ def _run(
             }
         print(_dump_json(output))
         return 0
-    print(f"model  {_js_field(response.get('model'))}")
+    display_model = safe_model_id(response["model"]) if definition.provider_plan is not None else _js_field(response.get("model"))
+    print(f"model  {display_model}")
     if definition.meta.get("title"):
         print(f"title  {definition.meta['title']}")
     print()
@@ -363,10 +409,13 @@ def _eval(
             protect_report_path(report, file, cases, *([assets] if assets else []))
         definition = _load_checked(file)
         loaded = load_eval_cases(_read_text(cases), cases, definition)
-        supplied_assets = _parse_json(_read_text(assets), assets) if assets else {}
-        prepared = prepare_assets(definition)
-        for bound in prepare_eval_assets(definition, loaded, supplied_assets, prepared_assets=prepared):
-            _image_preflight(definition, bound, provider, experimental_images)
+        supplied_assets: Any = {}
+        prepared = None
+        if definition.provider_plan is None:
+            supplied_assets = _parse_json(_read_text(assets), assets) if assets else {}
+            prepared = prepare_assets(definition)
+            for bound in prepare_eval_assets(definition, loaded, supplied_assets, prepared_assets=prepared):
+                _image_preflight(definition, bound, provider, experimental_images)
         sweep_plan = prepare_sweep(sweep, definition) if sweep else None
         preflight_eval(definition, loaded, sweep_plan)
     except EvalCaseError as error:
@@ -379,26 +428,36 @@ def _eval(
     except OSError as error:
         return fail(str(error))
 
-    from .provider import LiveClientError, create_client
+    from .provider import LiveClientError, create_client, load_dotenv
 
     created = None
     try:
-        created = create_client(definition, cache=cache, model=model, provider=provider, cache_root=cache_root, base_url=base_url)
+        if definition.provider_plan is not None:
+            load_dotenv()
+        created = create_client(definition, cache=cache, model=model, provider=provider, cache_root=cache_root, base_url=base_url, assets=assets, experimental_images=experimental_images)
         caching = created["cache"]
-        result = asyncio.run(
-            execute_eval(
-                definition,
-                loaded,
-                created["client"],
-                model=created["model"],
-                sweep=sweep_plan,
-                cache_stats=(caching.stats if caching is not None else None),
-                file=file,
-                assets=supplied_assets,
-                prepared_assets=prepared,
-                headers={"TypeSafe-Danger-Zone-Images": "true"} if experimental_images else None,
-            )
-        )
+        client, requested_model = created["client"], created["model"]
+
+        async def evaluate() -> dict[str, Any]:
+            async with _live_client(client):
+                return await execute_eval(
+                    definition,
+                    loaded,
+                    client,
+                    model=requested_model,
+                    sweep=sweep_plan,
+                    cache_stats=(caching.stats if caching is not None else None),
+                    file=file,
+                    assets=supplied_assets,
+                    prepared_assets=prepared,
+                    headers={"TypeSafe-Danger-Zone-Images": "true"} if experimental_images else None,
+                )
+
+        result = asyncio.run(evaluate())
+    except EvalCaseError as error:
+        for message in error.messages:
+            print(message, file=sys.stderr)
+        return fail(error.summary)
     except LiveClientError as error:
         print(str(error), file=sys.stderr)
         return 1

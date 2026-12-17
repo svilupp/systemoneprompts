@@ -11,15 +11,16 @@ Validate definitions and generate typed modules for TypeScript or Python.
 | [Python](packages/python/README.md) | `pip install systemoneprompts` | Python 3.11+ |
 
 Each package README starts with a working example. This repository includes
-the same 13 examples for [TypeScript](packages/typescript/examples/) and
+the same 14 examples for [TypeScript](packages/typescript/examples/) and
 [Python](packages/python/examples/). The [authoring skill](packages/typescript/docs/skills/systemoneprompts/SKILL.md)
 also ships in the npm package.
 
 ## Providers
 
 Both packages use the same TOML questions and return the same Noul, Choice,
-and Score answer shapes. The CLI selects a client from `--provider`, then TOML
-`provider`, then `typesafe`. Application code constructs the client directly.
+and Score answer shapes. For a single provider the CLI selects a client from
+`--provider`, then TOML `provider`, then `typesafe`. Application code constructs
+the client directly.
 
 | Host | Auth | How to select | Model to send |
 | --- | --- | --- | --- |
@@ -43,6 +44,38 @@ envelope. TOML `model` and CLI `--model` do not change that catalog id.
 `--cache` wraps Cloudflare inside the cache so keys stay System One JSON.
 Code samples live in the [TypeScript](packages/typescript/README.md#providers)
 and [Python](packages/python/README.md#providers) READMEs.
+
+### Model cascades
+
+For automatic fallback, use a `[provider]` table in your definition.
+Configure credentials for all listed providers. Each can receive the full input.
+
+```toml
+[provider]
+timeout_ms = 1000
+cascade = [
+  { name = "openai", model = "gpt-6-luna" },
+  { name = "gemini", model = "gemini-decision-2" },
+  { name = "cloudflare", model = "clef-2" },
+]
+```
+
+In this example, each model gets one attempt of up to **one second**.
+A 503 after 80 ms starts the next call immediately. Three slow models use
+at most three seconds of waiting, plus local overhead. A one-entry list
+gives a single model the same timeout control. If you omit `timeout_ms`,
+each attempt gets 10 seconds.
+
+The first valid response wins, even at low confidence. Timeouts, network
+failures and HTTP 408, 429 or 5xx trigger fallback. Other errors, including
+refusals, stop the call. Every failed attempt emits an ERROR event to stderr,
+even on recovery. `run --json` includes the ordered `attempts` and the winner's
+usage. A timed-out provider may still charge for its work.
+
+Try [example 14](packages/typescript/examples/14-model-cascade/ticket.toml)
+in either package with `systemoneprompts run examples/14-model-cascade/ticket.toml --state examples/14-model-cascade/state.json --json`.
+See the [cascade contract](docs/SPEC.md#model-cascades) for restrictions and
+the package READMEs for reusable clients.
 
 ### Direct Decisions clients
 
