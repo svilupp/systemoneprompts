@@ -95,15 +95,18 @@ Noul, Choice, and Score answer shapes for factor evaluation.
 ### Model cascades
 
 Add this table to the quick start definition and regenerate the module.
-The list order sets priority. Each `model` is an exact model ID and
-`name` selects the provider. These two entries share one TypeSafe API key.
+The list order sets priority. In each entry, `provider` selects the endpoint
+and credentials, and `model` is the exact model ID sent there. The first two
+entries reach Jev 1.16 through native TypeSafe and OpenRouter, each with its
+own key and model ID.
 
 ```toml
-[provider]
+[cascade]
 timeout_ms = 1000
-cascade = [
-  { model = "jev-1.16.0", name = "typesafe" },
-  { model = "jev-1.14.0", name = "typesafe" },
+models = [
+  { provider = "typesafe", model = "jev-1.16.0" },
+  { provider = "openrouter", model = "typesafe/jev-1.16" },
+  { provider = "openai", model = "gpt-6-luna" },
 ]
 ```
 
@@ -123,8 +126,11 @@ asyncio.run(main())
 ```
 
 For a plan shared across definitions, pass a dictionary such as
-`{"timeout_ms": 1000, "cascade": [{"name": "typesafe"}, {"name": "openai"}]}`
-to the constructor. Reuse the client inside the async context. Cancelling
+`{"timeout_ms": 1000, "models": [{"provider": "typesafe"}, {"provider": "openai", "model": "gpt-6-luna"}]}`
+(`CascadeModels`) to the constructor. The generated `provider_plan` keeps its
+normalized `CascadePlan` shape, `{"cascade": [{"name": provider, "model": ...}]}`,
+for both TOML forms. Legacy `[provider]` tables with
+`cascade = [{ name = "typesafe", model = "..." }]` still work. Reuse the client inside the async context. Cancelling
 a task stops its cascade and leaves the other calls running.
 
 The first valid result wins. Each entry gets one attempt, using its own

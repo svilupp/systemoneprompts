@@ -19,7 +19,13 @@ export {
   type CascadeErrorReason,
   type CascadeResult,
 } from "./cascade.js";
-export type { CascadeEntry, CascadePlan, CascadeProvider } from "./cascade-plan.js";
+export type {
+  CascadeEntry,
+  CascadeModel,
+  CascadeModels,
+  CascadePlan,
+  CascadeProvider,
+} from "./cascade-plan.js";
 export {
   DEFAULT_BASE_URL,
   DEFAULT_TIMEOUT_MS,

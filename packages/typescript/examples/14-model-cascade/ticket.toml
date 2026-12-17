@@ -1,11 +1,11 @@
 title = "Urgent ticket with model fallback"
 
-[provider]
+[cascade]
 timeout_ms = 1000
-cascade = [
-  { model = "jev-1.16.0", name = "typesafe" },
-  { model = "jev-1.14.0", name = "typesafe" },
-  { model = "gpt-6-luna", name = "openai" },
+models = [
+  { provider = "typesafe", model = "jev-1.16.0" },
+  { provider = "openrouter", model = "typesafe/jev-1.16" },
+  { provider = "openai", model = "gpt-6-luna" },
 ]
 
 [requires]

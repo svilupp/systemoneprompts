@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { assetReferences } from "./assets.js";
 import {
   type CascadeEntry,
+  type CascadeModels,
   type CascadePlan,
   type CascadeProvider,
   readCascadePlan,
@@ -283,14 +284,17 @@ function portableResult<Q extends Questions>(raw: SystemOneResult<Q>): SystemOne
   return { model: raw.model, answers, usage: { input_tokens, output_tokens } };
 }
 
-/** Runs an ordered provider plan with an isolated deadline and history for each call. */
+/**
+ * Runs an ordered model plan with an isolated deadline and history for each call.
+ * Accepts `{ models: [{ provider, model }], timeoutMs }` or a generated `providerPlan`.
+ */
 export class CascadeClient {
   readonly #targets: readonly ReturnType<typeof makeClient>[];
   readonly #timeoutMs: number;
   readonly #pending = new Set<Promise<unknown>>();
   readonly #options: CascadeOptions;
 
-  constructor(plan: CascadePlan, options: CascadeOptions = {}) {
+  constructor(plan: CascadeModels | CascadePlan, options: CascadeOptions = {}) {
     const checked = readCascadePlan(
       plan,
       "timeoutMs",

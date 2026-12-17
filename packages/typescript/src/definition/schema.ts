@@ -13,6 +13,7 @@ export const KNOWN_TOP_LEVEL = [
   "model",
   "provider",
   "base_url",
+  "cascade",
   "requires",
   "questions",
   "factors",

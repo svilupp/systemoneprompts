@@ -148,15 +148,30 @@ Gateway cache scopes isolate endpoints and models from direct providers.
 
 ## Ordered model fallback
 
-The [provider table](SPEC.md#model-cascades) extends v1. Scalar and omitted
+The [cascade table](SPEC.md#model-cascades) extends v1. Scalar and omitted
 providers keep their defaults, retries, cache behavior and generated output.
-Existing 0.4.0 checked readers reject the table with `provider-value`.
-Upgrade readers before switching definitions. Restore scalar definitions and
-regenerate modules before downgrading. A root `timeout_ms` remains ordinary
-metadata. Put the limit inside `[provider]`.
+Existing 0.4.0 checked readers reject the legacy `[provider]` table with
+`provider-value` and ignore a root `[cascade]` table with an `unknown-table`
+warning, so they would call the default provider. Upgrade readers before
+switching definitions. Restore scalar definitions and regenerate modules
+before downgrading. A root `timeout_ms` remains ordinary metadata. Put the
+limit inside `[cascade]`.
+
+The root `cascade` key is now reserved. A scalar `cascade` metadata value
+yields `cascade-entry`; rename it. Root `name` metadata keeps no routing
+meaning.
+
+The `[provider]` table with `cascade = [{ name = "typesafe", model = "..." }]`
+remains supported, including name-only entries, and normalizes to the same
+`providerPlan` / `provider_plan` as the equivalent `[cascade]` table. Both
+lists accept `{ provider, model }` entries. When `provider` is present, `name`
+is a legacy alias for `model`; `provider`, `name` and `model` together are
+rejected. Generated plans keep their `cascade` of `{ name, model }` entries, so
+compiled consumers and `CascadePlan` read types are unchanged. `CascadeClient`
+also accepts the `{ models, timeoutMs }` literal (`timeout_ms` in Python).
 
 Each configured provider must support the full request and have credentials.
-Only native TypeSafe is selected by a cascade entry named `typesafe`. Legacy
+Only native TypeSafe is selected by a cascade entry with provider `typesafe`. Legacy
 Cloudflare Jev routing via the account environment remains a single-provider
 feature. Calls across providers can incur multiple charges, and scores from
 different models can have different calibration.

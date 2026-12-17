@@ -7,7 +7,7 @@ import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from .cascade_plan import PROVIDERS, CascadePlan, read_cascade_plan
 from .diagnostics import (
@@ -19,7 +19,7 @@ from .diagnostics import (
 )
 from .factors import Factor, parse_factors, topo_sort_factors, validate_primitive_refs
 from .json_values import is_json_value, is_plain_object, js_key_order
-from .locate import SourceIndex, index_source, locate, locate_provider, path_key, split_lines
+from .locate import SourceIndex, index_source, locate, locate_route, path_key, split_lines
 from .questions import lint_backticks, validate_questions
 from .requirements import RequirementType, check_requirement_conflicts, parse_requirements
 
@@ -30,6 +30,7 @@ KNOWN_TOP_LEVEL = (
     "model",
     "provider",
     "base_url",
+    "cascade",
     "requires",
     "questions",
     "factors",
@@ -70,9 +71,10 @@ def parse_definition(source: str, *, filename: str | None = None) -> Definition:
         raw = js_key_order(tomllib.loads(source))
     except tomllib.TOMLDecodeError as error:
         raise _wrap_toml_error(error, filename, source) from error
-    is_cascade = type(raw.get("provider")) is dict and "cascade" in raw["provider"]
+    route_root = _route_root(raw)
+    is_cascade = route_root is not None
     unsafe = _find_unsafe_integer(
-        {key: value for key, value in raw.items() if key not in ("provider", "base_url", "model")}
+        {key: value for key, value in raw.items() if key not in ROUTE_KEYS}
         if is_cascade else raw
     )
     if unsafe is not None:
@@ -83,6 +85,7 @@ def parse_definition(source: str, *, filename: str | None = None) -> Definition:
         )
 
     index = index_source(source, filename)
+    index.route_root = route_root
     diagnostics: list[Diagnostic] = []
     meta: dict[str, Any] = {}
     for key in META_KEYS:
@@ -115,22 +118,24 @@ def parse_definition(source: str, *, filename: str | None = None) -> Definition:
             diagnostics.append(diagnostic("error", "base-url", "base_url must be an HTTP(S) URL without credentials, query, or fragment", locate(index, key="base_url")))
     provider = None
     provider_plan: CascadePlan | None = None
-    if "provider" in raw:
-        if raw["provider"] in PROVIDERS:
-            provider = raw["provider"]
-            meta["provider"] = provider
-        elif is_cascade:
-            plan = read_cascade_plan(
-                raw["provider"],
-                lambda key, position: locate_provider(index, key, position),
-            )
-            if isinstance(plan, Diagnostic):
-                diagnostics.append(plan)
-            else:
-                timeout_ms, entries = plan
-                provider_plan = {"timeout_ms": timeout_ms, "cascade": entries}
+    if route_root == "cascade" and "provider" in raw:
+        diagnostics.append(diagnostic("error", "cascade-conflict", "cascade cannot be combined with `provider`", locate(index, table="provider", key="provider")))
+    elif "provider" in raw and raw["provider"] in PROVIDERS:
+        provider = raw["provider"]
+        meta["provider"] = provider
+    elif "provider" in raw and not is_cascade:
+        diagnostics.append(diagnostic("error", "provider-value", '`provider` must be "typesafe", "openai", "cloudflare", "gemini", or "openrouter"', locate_route(index)))
+    if route_root is not None:
+        plan = read_cascade_plan(
+            raw[route_root],
+            lambda key, position: locate_route(index, key, position),
+            route_root,
+        )
+        if isinstance(plan, Diagnostic):
+            diagnostics.append(plan)
         else:
-            diagnostics.append(diagnostic("error", "provider-value", '`provider` must be "typesafe", "openai", "cloudflare", "gemini", or "openrouter"', locate_provider(index)))
+            timeout_ms, entries = plan
+            provider_plan = {"timeout_ms": timeout_ms, "cascade": entries}
     model: str | None = None
     if "model" in raw:
         if is_cascade:
@@ -368,6 +373,19 @@ def _wrap_toml_error(error: tomllib.TOMLDecodeError, filename: str | None, sourc
     return SystemOnePromptsError(
         diagnostic("error", "toml-syntax", message, SourceLocation(filename, line, column))
     )
+
+
+# Keys a route validates itself, including out-of-range integers.
+ROUTE_KEYS = ("cascade", "provider", "model", "base_url")
+
+
+def _route_root(raw: dict[str, Any]) -> Literal["provider", "cascade"] | None:
+    """The root `cascade` key wins; a `[provider]` table with a `cascade` list is the legacy form."""
+    if "cascade" in raw:
+        return "cascade"
+    if type(raw.get("provider")) is dict and "cascade" in raw["provider"]:
+        return "provider"
+    return None
 
 
 def _find_unsafe_integer(value: Any) -> int | None:

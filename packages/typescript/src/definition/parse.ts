@@ -9,7 +9,7 @@ import { openRouterBaseURL } from "../openrouter.js";
 import { validateQuestions } from "../questions/schema.js";
 import { parseRequirements } from "../state/requirements.js";
 import { type Diagnostic, diagnostic, nearestMatch, SystemOnePromptsError } from "./diagnostics.js";
-import { indexSource, locate, locateProvider } from "./locate.js";
+import { indexSource, locate, locateRoute } from "./locate.js";
 import {
   type Definition,
   type DefinitionData,
@@ -66,7 +66,9 @@ export function parseDefinition(source: string, opts: ParseOptions = {}): Defini
     }
   }
 
-  const isCascade = isPlainObject(raw.provider) && Object.hasOwn(raw.provider, "cascade");
+  const routeRoot = routeRootOf(raw);
+  const isCascade = routeRoot !== undefined;
+  index.routeRoot = routeRoot;
   let baseURL: string | undefined;
   if (raw.base_url !== undefined) {
     if (isCascade) {
@@ -95,25 +97,36 @@ export function parseDefinition(source: string, opts: ParseOptions = {}): Defini
   }
   let provider: Definition["provider"];
   let providerPlan: Definition["providerPlan"];
-  if (raw.provider !== undefined) {
-    if (isCascadeProvider(raw.provider)) {
-      provider = raw.provider;
-      meta.provider = provider;
-    } else if (isCascade) {
-      const plan = readCascadePlan(raw.provider, "timeout_ms", (key, position) =>
-        locateProvider(index, key, position),
-      );
-      if ("cascade" in plan) providerPlan = plan;
-      else diagnostics.push(plan);
-    } else
-      diagnostics.push(
-        diagnostic(
-          "error",
-          "provider-value",
-          '`provider` must be "typesafe", "openai", "cloudflare", "gemini", or "openrouter"',
-          locateProvider(index),
-        ),
-      );
+  if (routeRoot === "cascade" && raw.provider !== undefined)
+    diagnostics.push(
+      diagnostic(
+        "error",
+        "cascade-conflict",
+        "cascade cannot be combined with `provider`",
+        locate(index, { table: "provider", key: "provider" }),
+      ),
+    );
+  else if (raw.provider !== undefined && isCascadeProvider(raw.provider)) {
+    provider = raw.provider;
+    meta.provider = provider;
+  } else if (raw.provider !== undefined && !isCascade)
+    diagnostics.push(
+      diagnostic(
+        "error",
+        "provider-value",
+        '`provider` must be "typesafe", "openai", "cloudflare", "gemini", or "openrouter"',
+        locateRoute(index),
+      ),
+    );
+  if (routeRoot !== undefined) {
+    const plan = readCascadePlan(
+      raw[routeRoot],
+      "timeout_ms",
+      (key, position) => locateRoute(index, key, position),
+      routeRoot,
+    );
+    if ("cascade" in plan) providerPlan = plan;
+    else diagnostics.push(plan);
   }
   let model: string | undefined;
   if (raw.model !== undefined) {
@@ -254,6 +267,16 @@ export function parseDefinition(source: string, opts: ParseOptions = {}): Defini
   };
 }
 
+/** Keys a route validates itself, including out-of-range integers. */
+const ROUTE_KEYS = new Set(["cascade", "provider", "model", "base_url"]);
+
+/** The root `cascade` key wins; a `[provider]` table with a `cascade` list is the legacy form. */
+function routeRootOf(raw: Record<string, unknown>): "provider" | "cascade" | undefined {
+  if (Object.hasOwn(raw, "cascade")) return "cascade";
+  if (isPlainObject(raw.provider) && Object.hasOwn(raw.provider, "cascade")) return "provider";
+  return undefined;
+}
+
 /** Let route validation diagnose out-of-range integers without changing scalar parsing. */
 function parseWithLargeRouteInteger(source: string): unknown {
   function restoreNumbers(value: unknown): unknown {
@@ -272,11 +295,11 @@ function parseWithLargeRouteInteger(source: string): unknown {
   }
   try {
     const raw = parseToml(source, { integersAsBigInt: "asNeeded" });
-    if (!isPlainObject(raw.provider) || !Object.hasOwn(raw.provider, "cascade")) return undefined;
+    if (!isPlainObject(raw) || routeRootOf(raw) === undefined) return undefined;
     return Object.fromEntries(
       Object.entries(raw).map(([key, value]) => [
         key,
-        key === "provider" || key === "model" || key === "base_url" ? value : restoreNumbers(value),
+        ROUTE_KEYS.has(key) ? value : restoreNumbers(value),
       ]),
     );
   } catch {

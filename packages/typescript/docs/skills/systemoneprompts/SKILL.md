@@ -116,25 +116,32 @@ answers. The TypeScript CLI has no `run --answers` option.
 
 ## Select a provider
 
-For ordered fallback, list models under `[provider]` in priority order.
-Each `name` selects a provider. Repeat it to try another model on the same
-service. Without a `model` pin, that provider's default applies.
+For ordered fallback, list models under `[cascade]` in priority order.
+Each entry's `provider` selects where the request goes and `model` is the
+exact model ID sent there. Repeat a provider to try another model on the same
+service. Without a `model` pin, that provider's default applies. Never infer
+the provider from a model ID: native and OpenRouter Jev use different IDs.
 
 ```toml
-[provider]
+[cascade]
 timeout_ms = 1000
-cascade = [
-  { model = "jev-1.16.0", name = "typesafe" },
-  { model = "jev-1.14.0", name = "typesafe" },
+models = [
+  { provider = "typesafe", model = "jev-1.16.0" },
+  { provider = "openrouter", model = "typesafe/jev-1.16" },
+  { provider = "openai", model = "gpt-6-luna" },
 ]
 ```
+
+Do not add a root `provider`, `model` or `base_url` next to `[cascade]`.
+Existing `[provider]` tables with `cascade = [{ name = "...", model = "..." }]`
+still work; write new definitions with `[cascade]`.
 
 Use only providers authorized to see the whole input and configure every key.
 Each entry gets one attempt. A timeout, network failure or HTTP 408, 429 or
 5xx can trigger the next. Inspect stderr and `attempts` even on success.
 Do not combine the table with root model or URL pins, CLI routing flags,
-caching, assets or Box. Pass the generated `providerPlan` to `new CascadeClient(providerPlan)`
-and call `systemOne({state, questions})`. Check thresholds with one model
+caching, assets or Box. Pass the generated `providerPlan` (or a `{ models, timeoutMs }` literal)
+to `new CascadeClient(...)` and call `systemOne({state, questions})`. Check thresholds with one model
 at a time before evaluating the cascade.
 
 `check` and `generate` work offline. For single providers, live `run` and `eval` select CLI

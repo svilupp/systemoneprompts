@@ -48,24 +48,27 @@ and [Python](packages/python/README.md#providers) READMEs.
 
 ### Model cascades
 
-List models in the order you want to try them. Each entry's `model` is the
-model ID and `name` selects the provider, endpoint and credentials. Repeat
-a provider to try another model on the same service. Configure credentials
-for every listed provider. Each can receive the full input.
+List models in the order you want to try them. In each entry, `provider`
+selects where the request goes (endpoint and credentials) and `model` is the
+exact model ID sent there. Repeat a provider to try another model on the same
+service. Configure credentials for every listed provider. Each can receive
+the full input.
 
 ```toml
-[provider]
+[cascade]
 timeout_ms = 1000
-cascade = [
-  { model = "jev-1.16.0", name = "typesafe" },
-  { model = "jev-1.14.0", name = "typesafe" },
-  { model = "gpt-6-luna", name = "openai" },
+models = [
+  { provider = "typesafe", model = "jev-1.16.0" },
+  { provider = "openrouter", model = "typesafe/jev-1.16" },
+  { provider = "openai", model = "gpt-6-luna" },
 ]
 ```
 
-This tries Jev 1.16, then Jev 1.14, then the specified OpenAI model.
-Omit `model` to use that provider's default. A bare model string cannot
-select a provider. Each model gets one attempt of up to **one second**.
+This tries Jev 1.16 on native TypeSafe, then Jev 1.16 through OpenRouter, then
+the specified OpenAI model. The first two can reach the same upstream model,
+but they use different endpoints, credentials and model IDs. Omit `model` to
+use that provider's default. The model ID never selects a provider, and a bare
+model string is not an entry. Each model gets one attempt of up to **one second**.
 A 503 after 80 ms starts the next call immediately. Three slow models use
 at most three seconds of waiting, plus local overhead. A one-entry list
 gives a single model the same timeout control. If you omit `timeout_ms`,

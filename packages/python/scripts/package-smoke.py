@@ -209,10 +209,13 @@ def main() -> int:
             )
             subprocess.run(
                 [str(python), "-c", (
-                    "from systemoneprompts import CascadeClient, CascadeError, CascadePlan\n"
+                    "from systemoneprompts import CascadeClient, CascadeError, CascadeModels, CascadePlan\n"
                     "from ticket_generated import provider_plan, questions, evaluate_factors\n"
                     "assert provider_plan['timeout_ms'] == 1000\n"
-                    "assert [e['name'] for e in provider_plan['cascade']] == ['typesafe', 'typesafe', 'openai']\n"
+                    "assert [e['name'] for e in provider_plan['cascade']] == ['typesafe', 'openrouter', 'openai']\n"
+                    "literal: CascadeModels = {'timeout_ms': 1000, 'models': [{'provider': 'typesafe', 'model': 'jev-1.16.0'}]}\n"
+                    "env = {'TYPESAFE_API_KEY': 'smoke-key'}\n"
+                    "assert type(CascadeClient(literal, environ=env)).__name__ == 'CascadeClient'\n"
                     "assert provider_plan['cascade'][0]['model'] == 'jev-1.16.0'\n"
                     "assert questions['urgent']['type'] == 'noul'\n"
                     "assert evaluate_factors({'urgent': {'type': 'noul', 'noul': 0.9}})['escalate']\n"

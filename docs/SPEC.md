@@ -45,34 +45,50 @@ string-only Score levels and cannot be combined with a custom TypeSafe base URL.
 
 ## Model cascades
 
-Use a `[provider]` table in place of a scalar provider to try one or more
-models in order. Each `model` is a model ID on the provider selected by
-`name`. A model ID alone does not identify an endpoint or credentials.
-The same sequence applies to the entire set of questions.
+Use a root `[cascade]` table in place of a scalar provider to try one or more
+models in order. Each entry's `provider` selects the endpoint and credentials,
+and `model` is the model ID sent to that provider. A model ID alone never
+identifies an endpoint or credentials. The same sequence applies to the entire
+set of questions.
 
 ```toml
-[provider]
+[cascade]
 timeout_ms = 1000
-cascade = [
-  { model = "jev-1.16.0", name = "typesafe" },
-  { model = "jev-1.14.0", name = "typesafe" },
-  { model = "gpt-6-luna", name = "openai" },
+models = [
+  { provider = "typesafe", model = "jev-1.16.0" },
+  { provider = "openrouter", model = "typesafe/jev-1.16" },
+  { provider = "openai", model = "gpt-6-luna" },
 ]
 ```
 
+Native TypeSafe and OpenRouter can serve the same upstream model under
+different endpoints, credentials and model IDs, so pin each one explicitly.
+
 ### Configuration
 
-- Require a nonempty `cascade` array of tables. Each must contain a `name`
-  from the five providers above and may contain a nonblank `model`. Trim
-  pins and resolve omitted models independently. Repeating a provider
-  with a different model is valid. One entry sets a deadline for a single model.
+- Require a nonempty `models` array of tables. Each entry must contain a
+  `provider` from the five providers above and may contain a nonblank string
+  `model`. Trim pins and resolve omitted models independently. Repeating a
+  provider with a different model is valid. One entry sets a deadline for a
+  single model. Inline arrays, `[[cascade.models]]` array-of-tables and
+  dotted keys are equivalent TOML spellings.
+- The legacy form remains valid: a `[provider]` table whose `cascade` array
+  holds entries such as `{ name = "typesafe", model = "..." }`. In
+  either list, an entry without `provider` uses `name` as the provider. With
+  `provider` present, `name` is a legacy alias for `model`. An entry with
+  `provider`, `name` and `model` together is invalid even when the values
+  match. Root metadata `name` keeps no routing meaning.
 - `timeout_ms` applies to each entry and defaults to 10000. Accept integer-valued
   numbers from 1 to 2147483647. Reject booleans and a total budget above
   9007199254740991 ms (`cascade-timeout`).
-- Use `provider-value` for a table missing `cascade`. Invalid lists, entries
-  and unexpected fields, including per-entry timeouts, yield `cascade-entry`.
-  Root `model` and `base_url`, CLI `--provider`, `--model`, `--base-url` and
-  per-call model overrides conflict with a cascade (`cascade-conflict`).
+- Use `provider-value` for a `[provider]` table missing `cascade`. A root
+  `cascade` that is not a table with `models`, invalid lists and entries
+  (missing or unsupported provider, bare strings, blank or non-string models
+  or aliases) and unexpected fields, including per-entry timeouts, yield
+  `cascade-entry`. A root `cascade` with any root `provider` (scalar or table),
+  root `model` and `base_url` in either form, CLI `--provider`, `--model`,
+  `--base-url` and per-call model overrides conflict with a cascade
+  (`cascade-conflict`).
 - Use the provider's existing credentials and environment endpoint. The CLI
   loads dotenv. Applications supply the environment themselves. In a cascade,
   `typesafe` selects native TypeSafe even when `CLOUDFLARE_ACCOUNT_ID` is set.
@@ -82,11 +98,15 @@ cascade = [
   the development cache (`--cache` or `--cache-root`) are unsupported
   (`cascade-unsupported`). Python's offline `run --answers` still makes no calls.
 
-The parsers and generated modules expose `providerPlan` (TypeScript, with
-`timeoutMs`) or `provider_plan` (Python, with `timeout_ms`) for this form.
-The ordered plan stays separate from scalar metadata. Both package roots
-export `CascadeClient`, which accepts a generated or literal plan. In Python
-use `async with CascadeClient(provider_plan) as client` to own the async HTTP
+The parsers and generated modules normalize both forms to the same
+`providerPlan` (TypeScript, with `timeoutMs`) or `provider_plan` (Python, with
+`timeout_ms`): an ordered `cascade` of `{ name, model? }` entries in which
+`name` is the provider. The normalized plan stays separate from scalar
+metadata. Both package roots export `CascadeClient`, which accepts a generated
+plan or a literal in either shape. Prefer `{ models: [{ provider, model }],
+timeoutMs }` (`CascadeModels`; Python `timeout_ms`) for new literals; the
+read type of generated plans stays `CascadePlan`. In Python use
+`async with CascadeClient(provider_plan) as client` to own the async HTTP
 pools. A client can serve concurrent calls. Every call starts at position one.
 
 ### Execution and failure
@@ -157,7 +177,8 @@ the policy as a whole. Use one-entry runs for model-specific calibration.
 A definition is a TOML document with optional scalar metadata (`title`,
 `version`, `description`, `model`, `provider`, `base_url`, plus other scalar keys) and recognized
 tables `[requires]`, `[questions]`, `[factors]`, `[assets]`, `[data]` and the
-optional `[provider]` form described above. Unknown top-level tables
+optional `[cascade]` and legacy `[provider]` forms described above. The root
+`cascade` key is reserved for the route and is never metadata. Unknown top-level tables
 produce warnings and are not silently interpreted. `model` is an optional
 non-empty string; a blank model is an error. A scalar `provider` must be
 exactly `"typesafe"`, `"openai"`, `"cloudflare"`, `"gemini"`, or `"openrouter"`; invalid values produce a positioned

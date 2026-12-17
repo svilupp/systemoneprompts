@@ -23,7 +23,13 @@ from httpcore2 import AsyncNetworkStream
 from httpcore2 import RemoteProtocolError as CoreRemoteProtocolError
 
 from .assets import asset_references
-from .cascade_plan import CascadeEntry, CascadePlan, CascadeProvider, read_cascade_plan
+from .cascade_plan import (
+    CascadeEntry,
+    CascadeModels,
+    CascadePlan,
+    CascadeProvider,
+    read_cascade_plan,
+)
 from .client import DEFAULT_BASE_URL, TypeSafeClient, TypeSafeClientError
 from .cloudflare_decisions import CloudflareDecisionsClient
 from .cloudflare_decisions_codec import _model as clef_model
@@ -349,11 +355,14 @@ def _portable_answers(answers: dict[str, dict[str, Any]]) -> dict[str, Any]:
 
 
 class CascadeClient:
-    """A reusable async context that owns one HTTP pool per plan entry."""
+    """A reusable async context that owns one HTTP pool per plan entry.
+
+    Accepts `{"models": [{"provider", "model"}], "timeout_ms"}` or a generated `provider_plan`.
+    """
 
     def __init__(
         self,
-        plan: CascadePlan,
+        plan: CascadeModels | CascadePlan,
         *,
         environ: Mapping[str, str | None] | None = None,
         type_safe_default_model: str | None = None,

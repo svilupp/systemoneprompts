@@ -120,15 +120,18 @@ Noul, Choice, and Score answer shapes for factor evaluation.
 ### Model cascades
 
 Add this table to the quick start definition and regenerate the module.
-The list order sets priority. Each `model` is an exact model ID and
-`name` selects the provider. These two entries share one TypeSafe API key.
+The list order sets priority. In each entry, `provider` selects the endpoint
+and credentials, and `model` is the exact model ID sent there. The first two
+entries reach Jev 1.16 through native TypeSafe and OpenRouter, each with its
+own key and model ID.
 
 ```toml
-[provider]
+[cascade]
 timeout_ms = 1000
-cascade = [
-  { model = "jev-1.16.0", name = "typesafe" },
-  { model = "jev-1.14.0", name = "typesafe" },
+models = [
+  { provider = "typesafe", model = "jev-1.16.0" },
+  { provider = "openrouter", model = "typesafe/jev-1.16" },
+  { provider = "openai", model = "gpt-6-luna" },
 ]
 ```
 
@@ -144,8 +147,11 @@ console.log(result.attempts, evaluateFactors(result.answers));
 ```
 
 For a plan shared across definitions, pass a literal such as
-`{ timeoutMs: 1000, cascade: [{ name: "typesafe" }, { name: "openai" }] }`
-to the constructor. Pass `{ signal }` as the second argument to `systemOne`
+`{ timeoutMs: 1000, models: [{ provider: "typesafe" }, { provider: "openai", model: "gpt-6-luna" }] }`
+(`CascadeModels`) to the constructor. The generated `providerPlan` keeps its
+normalized `CascadePlan` shape, `{ cascade: [{ name: provider, model }] }`,
+for both TOML forms. Legacy `[provider]` tables with
+`cascade = [{ name = "typesafe", model = "..." }]` still work. Pass `{ signal }` as the second argument to `systemOne`
 to cancel the whole call.
 
 The first valid result wins. Each entry gets one attempt, using its own
