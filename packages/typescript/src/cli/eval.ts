@@ -14,7 +14,7 @@ import { loadAssets } from "../file-assets.js";
 import { isJsonValue, isPlainObject } from "../json.js";
 import type { Assets } from "../native.js";
 import { createStateAssert, type StateAssert } from "../state/requirements.js";
-import { createClient, fail, loadChecked, parseJson, readText } from "./io.js";
+import { createClient, fail, jsonParseMessage, loadChecked, parseJson, readText } from "./io.js";
 
 /**
  * One line of `cases.jsonl`. `labels` are expected answers keyed by question id
@@ -264,7 +264,7 @@ function parseJsonl(text: string, what: string, def: Definition): EvalCase[] {
     try {
       parsed = JSON.parse(line) as unknown;
     } catch (error) {
-      errors.push(`${what}:${i + 1}: ${error instanceof Error ? error.message : String(error)}`);
+      errors.push(`${what}:${i + 1}: ${jsonParseMessage(error, def.providerPlan !== undefined)}`);
       continue;
     }
     const validation = validateCase(parsed, def);

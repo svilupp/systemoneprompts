@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx2
+from httpcore2 import RemoteProtocolError as CoreRemoteProtocolError
 
 from .assets import asset_references
 from .cascade_plan import CascadeEntry, CascadePlan, CascadeProvider, read_cascade_plan
@@ -121,6 +122,14 @@ class _Target:
 class _Attempt:
     deadline: int
     header: asyncio.Future[_WireStatus]
+    caller: asyncio.Task[Any]
+    initial_cancellations: int
+    response_started: bool = False
+
+    def check_cancellation(self) -> None:
+        if self.caller.cancelling() > self.initial_cancellations:
+            # The caller's own await delivers its original cancellation.
+            raise asyncio.CancelledError
 
 
 _active_attempt: ContextVar[_Attempt] = ContextVar("cascade_attempt")
@@ -206,13 +215,14 @@ def _target(
         ):
             raise ValueError("invalid URL")
         _ = parsed.port
+        httpx2.URL(base)
         # Keep constructors from consulting other routes or later environment changes.
         build = partial(builder, **options, model=model, base_url=constructor_base or base, environ={})
     except (DecisionsError, OpenAIDecisionsError) as error:
         code = error.diagnostic.code
         problem = "has an invalid HTTP(S) endpoint" if code.endswith("-base-url") else "has invalid provider settings"
         raise _preflight_error(code, f"{prefix} {problem}", location) from None
-    except ValueError:
+    except (ValueError, httpx2.InvalidURL):
         raise _preflight_error(f"{provider}-base-url", f"{prefix} has an invalid HTTP(S) endpoint", location) from None
     except SystemOnePromptsError as error:
         if error.diagnostic.code == "base-url":
@@ -222,7 +232,9 @@ def _target(
 
 
 async def _before_send(request: httpx2.Request) -> None:
-    remaining = _active_attempt.get().deadline - monotonic_ns()
+    attempt = _active_attempt.get()
+    attempt.check_cancellation()
+    remaining = attempt.deadline - monotonic_ns()
     if remaining <= 0:
         raise TimeoutError("cascade attempt timed out")
     # Encode and request setup consumed some of the original transport timeout.
@@ -230,16 +242,18 @@ async def _before_send(request: httpx2.Request) -> None:
 
 
 async def _response_headers(response: httpx2.Response) -> None:
+    attempt = _active_attempt.get()
+    attempt.response_started = True
     if not response.is_success:
         status = _WireStatus(response.status_code)
-        header = _active_attempt.get().header
+        header = attempt.header
         if not header.done():
             header.set_result(status)
         # HTTPX closes the response stream when a response hook raises.
         raise status
 
 
-def _classify(error: Exception) -> tuple[FailureReason, int | None]:
+def _classify(error: Exception, response_started: bool = False) -> tuple[FailureReason, int | None]:
     if isinstance(error, _WireStatus):
         return "http", error.status
     if isinstance(error, (OpenAIDecisionsError, DecisionsError)):
@@ -256,8 +270,14 @@ def _classify(error: Exception) -> tuple[FailureReason, int | None]:
         seen.add(id(cause))
         if isinstance(cause, (TimeoutError, httpx2.TimeoutException)):
             return "timeout", None
-        if isinstance(cause, (ConnectionError, httpx2.NetworkError, httpx2.RemoteProtocolError)):
-            return "network", None
+        if isinstance(cause, httpx2.RemoteProtocolError):
+            core = cause.__cause__
+            # HTTPcore raises pre-header EOF directly. Parser failures have a nested cause.
+            if not response_started and isinstance(core, CoreRemoteProtocolError) and core.__cause__ is None:
+                return "network", None
+            return "response", None
+        if isinstance(cause, (ConnectionError, httpx2.NetworkError)):
+            return ("response" if response_started else "network"), None
         cause = cause.__cause__
     return "unexpected", None
 
@@ -423,7 +443,7 @@ class CascadeClient:
             if start >= end:
                 raise CascadeError(call_id, attempts, "budget", causes)
             deadline = min(start + self._timeout_ns, end)
-            outcome = await self._attempt(client, state, snapshot, deadline)
+            outcome, response_started = await self._attempt(client, state, snapshot, deadline)
             completed = monotonic_ns()
             if not isinstance(outcome, Exception) and completed >= deadline:
                 outcome = TimeoutError("cascade attempt timed out")
@@ -439,7 +459,7 @@ class CascadeClient:
                     "call_id": call_id, "attempts": attempts,
                 }
 
-            reason, status = _classify(outcome)
+            reason, status = _classify(outcome, response_started)
             attempt["outcome"] = "failed"
             attempt["reason"] = reason
             if status is not None:
@@ -463,13 +483,20 @@ class CascadeClient:
 
     async def _attempt(
         self, client: Any, state: Any, questions: dict[str, Any], deadline: int,
-    ) -> dict[str, Any] | Exception:
+    ) -> tuple[dict[str, Any] | Exception, bool]:
         loop = asyncio.get_running_loop()
+        caller = asyncio.current_task()
+        assert caller is not None
+        # Deliver an already pending cancellation before scheduling any work.
+        if caller.cancelling():
+            await asyncio.sleep(0)
         header: asyncio.Future[_WireStatus] = loop.create_future()
+        attempt = _Attempt(deadline, header, caller, caller.cancelling())
         timeout = TimeoutError("cascade attempt timed out")
 
         async def dispatch() -> dict[str, Any]:
-            token = _active_attempt.set(_Attempt(deadline, header))
+            attempt.check_cancellation()
+            token = _active_attempt.set(attempt)
             try:
                 remaining = deadline - monotonic_ns()
                 if remaining <= 0:
@@ -491,13 +518,13 @@ class CascadeClient:
         try:
             await asyncio.wait((task, header), timeout=max(0, deadline - monotonic_ns()) / 1_000_000_000, return_when=asyncio.FIRST_COMPLETED)
             if header.done():
-                return header.result()
+                return header.result(), attempt.response_started
             if monotonic_ns() >= deadline or not task.done():
-                return timeout
+                return timeout, attempt.response_started
             try:
-                return task.result()
+                return task.result(), attempt.response_started
             except Exception as error:
-                return error
+                return error, attempt.response_started
         finally:
             if not header.done():
                 header.cancel()

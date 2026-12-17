@@ -12,7 +12,10 @@ from uuid import UUID
 
 import httpx2
 import pytest
+from h11 import RemoteProtocolError as ParserError
+from httpcore2 import RemoteProtocolError as CoreRemoteProtocolError
 
+import systemoneprompts.cascade as cascade_module
 from helpers import run_cli
 from systemoneprompts import (
     CascadeClient,
@@ -26,6 +29,7 @@ from systemoneprompts import (
     walk_taxonomy,
 )
 from systemoneprompts.cli import _live_client
+from systemoneprompts.diagnostics import SourceLocation
 from systemoneprompts.evaluation import execute_eval
 
 LOGGER = "systemoneprompts.cascade"
@@ -245,6 +249,14 @@ def test_cascade_preflights_all_destinations_and_rejects_calls_outside_context(m
     with pytest.raises(SystemOnePromptsError, match="openrouter-base-url") as invalid:
         CascadeClient(NATIVE_PLAN, environ={**ENV, "OPENROUTER_BASE_URL": "https://id:secret@router.invalid"})
     assert "secret" not in str(invalid.value)
+    with pytest.raises(SystemOnePromptsError, match="openai-base-url: cascade entry 2") as invalid:
+        CascadeClient(
+            {"cascade": [{"name": "typesafe"}, {"name": "openai"}]},
+            environ={**ENV, "OPENAI_BASE_URL": "https://127.0.0.999/v1"},
+            location=lambda index: SourceLocation("route.toml", index + 2, 1),
+        )
+    assert invalid.value.diagnostic.location == SourceLocation("route.toml", 4, 1)
+    assert "127.0.0.999" not in str(invalid.value)
     client = CascadeClient({"cascade": [{"name": "typesafe"}, {"name": "cloudflare"}]}, environ=ENV)
 
     async def run():
@@ -339,6 +351,52 @@ def test_cascade_network_and_timeout_causes_are_typed(monkeypatch, caplog, cause
     [event] = events(caplog)
     assert event["reason"] == reason
     assert "-secret" not in caplog.text
+
+
+@pytest.mark.parametrize(("wire", "headers", "reason"), [
+    ("direct", False, "network"),
+    ("parser", False, "response"),
+    ("parser", True, "response"),
+    ("direct", True, "response"),
+    ("ambiguous", False, "response"),
+])
+def test_cascade_requires_transport_evidence_for_protocol_failures(monkeypatch, caplog, wire, headers, reason):
+    calls = []
+    error = httpx2.RemoteProtocolError("wire-secret")
+    if wire in ("direct", "parser"):
+        core = CoreRemoteProtocolError("wire-secret")
+        if wire == "parser":
+            core.__cause__ = ParserError("wire-secret")
+        error.__cause__ = core
+
+    class FailedBody(httpx2.AsyncByteStream):
+        async def __aiter__(self):
+            raise error
+            yield b""
+
+    async def handle(request):
+        calls.append(request)
+        if len(calls) > 1:
+            return httpx2.Response(200, json=NATIVE)
+        if headers:
+            return httpx2.Response(200, stream=FailedBody())
+        raise error
+
+    inject(monkeypatch, handle)
+
+    async def run():
+        async with CascadeClient(NATIVE_PLAN, environ=ENV) as client:
+            if reason == "network":
+                assert len((await client.system_one(**REQUEST))["attempts"]) == 2
+            else:
+                with pytest.raises(CascadeError, match="terminal"):
+                    await client.system_one(**REQUEST)
+
+    asyncio.run(run())
+    [event] = events(caplog)
+    assert event["reason"] == reason and "status" not in event
+    assert "wire-secret" not in caplog.text
+    assert len(calls) == (2 if reason == "network" else 1)
 
 
 @pytest.mark.skipif(not hasattr(signal, "setitimer"), reason="requires interval timers")
@@ -453,7 +511,8 @@ def test_cascade_cancellation_preserves_other_calls_and_observes_late_work(monke
     assert not events(caplog)
 
 
-def test_cascade_honors_cancellation_queued_between_entries(monkeypatch):
+@pytest.mark.parametrize("stage", ["log", "queued", "before_send"])
+def test_cascade_honors_cancellation_queued_between_entries(monkeypatch, stage):
     calls = []
 
     async def handle(request):
@@ -464,17 +523,55 @@ def test_cascade_honors_cancellation_queued_between_entries(monkeypatch):
 
     async def run():
         parent = asyncio.current_task()
+        loop = asyncio.get_running_loop()
 
         def log(*_args, **_kwargs):
-            parent.cancel("between")
+            if stage == "log":
+                parent.cancel("between")
+            else:
+                # Queue cancellation just before the backup task gets its first loop turn.
+                loop.call_soon(loop.call_soon, parent.cancel, "between")
 
-        monkeypatch.setattr(logging.getLogger(LOGGER), "error", log)
+        if stage == "before_send":
+            before_send = cascade_module._before_send
+
+            async def cancel_before_send(request):
+                if request.url.host == "router.invalid":
+                    parent.cancel("between")
+                await before_send(request)
+
+            monkeypatch.setattr(cascade_module, "_before_send", cancel_before_send)
+        else:
+            monkeypatch.setattr(logging.getLogger(LOGGER), "error", log)
         async with CascadeClient(NATIVE_PLAN, environ=ENV) as client:
             with pytest.raises(asyncio.CancelledError, match="between"):
                 await client.system_one(**REQUEST)
 
     asyncio.run(run())
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize(("settings", "code"), [
+    ({"model": "other-pin"}, "cascade-conflict"),
+    ({"assets": {}}, "cascade-unsupported"),
+])
+def test_cascade_eval_preflights_explicit_options(monkeypatch, caplog, settings, code):
+    async def unexpected(_request):
+        pytest.fail("invalid eval options reached the transport")
+
+    inject(monkeypatch, unexpected)
+
+    async def run():
+        async with CascadeClient(NATIVE_PLAN, environ=ENV) as client:
+            with pytest.raises(SystemOnePromptsError) as failure:
+                await execute_eval(
+                    parse_definition(ROUTE), [{"state": REQUEST["state"]}], client,
+                    **{"model": None, **settings},
+                )
+            assert code in " ".join(getattr(failure.value, "messages", [str(failure.value)]))
+
+    asyncio.run(run())
+    assert not events(caplog)
 
 
 def test_cascade_batch_taxonomy_and_factor_error_use_only_the_winner(monkeypatch, caplog):

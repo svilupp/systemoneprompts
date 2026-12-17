@@ -12,6 +12,7 @@ import {
   type CascadePlan,
   type CascadeProvider,
   checkDefinition,
+  createCloudflareFetch,
   type Fetch,
   generate,
   parseDefinition,
@@ -321,12 +322,27 @@ test("preflight checks later credentials, endpoint and provider-specific limits 
   expect(log).not.toHaveBeenCalled();
 });
 
+test("cascade rejects the legacy Cloudflare transport before sending native credentials", () => {
+  const inner = mock(async () => Response.json(native));
+  const fetch = createCloudflareFetch({ accountId: "test-account", fetch: inner });
+  expect(() => new CascadeClient({ cascade: [{ name: "typesafe" }] }, { fetch })).toThrow(
+    "cascade-unsupported: cascade does not support the legacy Cloudflare fetch",
+  );
+  expect(inner).not.toHaveBeenCalled();
+});
+
 test("known transport errors can advance and unknown errors remain terminal", async () => {
   const log = failureLogs();
   const scenarios = [
     [
       new TypeError("opaque", {
         cause: Object.assign(new Error("network-secret"), { code: "ECONNRESET" }),
+      }),
+      "network",
+    ],
+    [
+      new TypeError("opaque", {
+        cause: Object.assign(new Error("socket-secret"), { code: "UND_ERR_SOCKET" }),
       }),
       "network",
     ],
@@ -349,6 +365,35 @@ test("known transport errors can advance and unknown errors remain terminal", as
     } else expect((await client.systemOne(request)).attempts).toHaveLength(2);
     expect(calls).toBe(reason === "unexpected" ? 1 : 2);
     expect(rows(log).at(-1)).toMatchObject({ reason });
+  }
+  expect(JSON.stringify(log.mock.calls)).not.toContain("-secret");
+});
+
+test("parser failures and sockets interrupted after headers are terminal responses", async () => {
+  const log = failureLogs();
+  const scenarios = [
+    [Object.assign(new Error("parser-secret"), { name: "HTTPParserError" }), false],
+    [Object.assign(new Error("parser-secret"), { code: "HPE_INVALID_CHUNK_SIZE" }), true],
+    [Object.assign(new Error("parser-secret"), { code: "Malformed_HTTP_Response" }), false],
+    [Object.assign(new Error("parser-secret"), { code: "InvalidHTTPResponse" }), true],
+    [Object.assign(new Error("socket-secret"), { code: "UND_ERR_SOCKET" }), true],
+  ] as const;
+  for (const [cause, headers] of scenarios) {
+    const error = new TypeError("opaque", { cause });
+    const fetch = mock(async () => {
+      if (!headers) throw error;
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.error(error);
+          },
+        }),
+      );
+    });
+    const terminal = await failure(new CascadeClient(nativePlan, { fetch }).systemOne(request));
+    expect(terminal.reason).toBe("terminal");
+    expect(terminal.attempts).toEqual([expect.objectContaining({ reason: "response" })]);
+    expect(fetch).toHaveBeenCalledTimes(1);
   }
   expect(JSON.stringify(log.mock.calls)).not.toContain("-secret");
 });
@@ -654,6 +699,18 @@ test("cascade CLI check, generation, run and partial eval use the checked plan",
     }
 
     const evalArgs = ["eval", "route.toml", "--cases", "cases.jsonl"];
+    const malformedState = await cli(["run", "route.toml", "--json"], {
+      ...options,
+      input: "private-canary",
+    });
+    expect(malformedState.exitCode).toBe(1);
+    expect(malformedState.stderr).toBe("<stdin>:1: invalid JSON\n");
+    await writeFile(join(dir, "cases.jsonl"), '# cases\n{"state":private-canary}\n');
+    const malformedCases = await cli(evalArgs, options);
+    expect(malformedCases.exitCode).toBe(1);
+    expect(malformedCases.stderr).toContain("cases.jsonl:2: invalid JSON");
+    expect(malformedCases.stderr).not.toContain("private-canary");
+
     const cases = (messages: string[]) =>
       messages
         .map((message) =>

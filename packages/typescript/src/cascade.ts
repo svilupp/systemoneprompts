@@ -13,7 +13,7 @@ import {
   TypeSafeClient,
   TypeSafeTimeoutError,
 } from "./client.js";
-import { isCachingFetch } from "./cloudflare.js";
+import { isCachingFetch, isCloudflareFetch } from "./cloudflare.js";
 import { CloudflareDecisionsClient, adapter as cloudflare } from "./cloudflare-decisions.js";
 import { DecisionsError } from "./decisions-codec.js";
 import {
@@ -174,7 +174,7 @@ function makeClient(entry: CascadeEntry, options: CascadeOptions, position: numb
   }
 }
 
-function classify(error: unknown): Failure {
+function classify(error: unknown, responseStarted = false): Failure {
   if (error instanceof WireStatus) return { reason: "http", status: error.status };
   if (error instanceof EntryTimeout || error instanceof TypeSafeTimeoutError)
     return { reason: "timeout" };
@@ -182,9 +182,9 @@ function classify(error: unknown): Failure {
     if (error.kind === "timeout" || error.kind === "refusal") return { reason: error.kind };
     // The adapter can synthesize an HTTP error for a 2xx failure envelope.
     if (error.kind === "response" || error.kind === "http") return { reason: "response" };
-    if (error.kind === "transport") return classifyTransport(error.body);
+    if (error.kind === "transport") return classifyTransport(error.body, responseStarted);
   }
-  return classifyTransport(error);
+  return classifyTransport(error, responseStarted);
 }
 
 const TIMEOUT_CODES = new Set([
@@ -210,11 +210,20 @@ const NETWORK_CODES = new Set([
   "DNSException",
 ]);
 
-function classifyTransport(error: unknown): Failure {
+function classifyTransport(error: unknown, responseStarted: boolean): Failure {
   const seen = new Set<Error>();
+  let networkFailure = false;
   while (error instanceof Error && !seen.has(error)) {
     seen.add(error);
     const code = (error as Error & { code?: string }).code;
+    // Node's parser error can omit its code. Bun supplies dedicated protocol codes.
+    if (
+      error.name === "HTTPParserError" ||
+      (typeof code === "string" && code.startsWith("HPE_")) ||
+      code === "Malformed_HTTP_Response" ||
+      code === "InvalidHTTPResponse"
+    )
+      return { reason: "response" };
     if (
       (code && TIMEOUT_CODES.has(code)) ||
       (error instanceof DOMException && error.name === "TimeoutError")
@@ -224,9 +233,10 @@ function classifyTransport(error: unknown): Failure {
       (code && NETWORK_CODES.has(code)) ||
       (error instanceof DOMException && error.name === "NetworkError")
     )
-      return { reason: "network" };
+      networkFailure = true;
     error = error.cause;
   }
+  if (networkFailure) return { reason: responseStarted ? "response" : "network" };
   return { reason: "unexpected" };
 }
 
@@ -289,6 +299,8 @@ export class CascadeClient {
     if (!("cascade" in checked)) throw new SystemOnePromptsError(checked);
     if (options.fetch && isCachingFetch(options.fetch))
       preflightError("cascade-unsupported", "cascade does not support the development cache");
+    if (options.fetch && isCloudflareFetch(options.fetch))
+      preflightError("cascade-unsupported", "cascade does not support the legacy Cloudflare fetch");
     if ("headers" in options && options.headers != null)
       preflightError("cascade-unsupported", "cascade does not support custom headers");
     this.#timeoutMs = checked.timeoutMs;
@@ -391,7 +403,7 @@ export class CascadeClient {
         });
         return { ...result.winner, call_id, attempts };
       }
-      const failure = classify(result.error);
+      const failure = classify(result.error, result.responseStarted);
       const failed = { ...attempt, outcome: "failed" as const, ...failure };
       attempts.push(failed);
       causes.push(result.error);
@@ -425,10 +437,11 @@ export class CascadeClient {
     request: SystemOneRequest<Q>,
     deadline: number,
     signal?: AbortSignal,
-  ): Promise<{ winner: SystemOneResult<Q> } | { error: unknown }> {
+  ): Promise<{ winner: SystemOneResult<Q> } | { error: unknown; responseStarted?: boolean }> {
     const controller = new AbortController();
     const timeout = new EntryTimeout();
     let status: WireStatus | undefined;
+    let responseStarted = false;
     let interrupt!: (result: { error: unknown }) => void;
     const interrupted = new Promise<{ error: unknown }>((resolve) => {
       interrupt = resolve;
@@ -448,7 +461,10 @@ export class CascadeClient {
             signal?.throwIfAborted();
             if (performance.now() >= deadline) throw timeout;
             const response = await fetch(url, { ...init, redirect: "manual" });
-            if (response.ok) return response;
+            if (response.ok) {
+              responseStarted = true;
+              return response;
+            }
             if (response.status < 100) throw new Error("fetch returned no HTTP status");
             status = new WireStatus(response.status);
             interrupt({ error: status });
@@ -458,7 +474,7 @@ export class CascadeClient {
           },
         })
         .then((raw) => ({ winner: portableResult(raw) }))
-        .catch((error: unknown) => ({ error }));
+        .catch((error: unknown) => ({ error, responseStarted }));
       this.#track(work);
       const result = await Promise.race([work, interrupted]);
       signal?.throwIfAborted();

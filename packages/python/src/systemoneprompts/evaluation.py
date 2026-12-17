@@ -372,10 +372,17 @@ async def execute_eval(
     preflight_eval(definition, cases, sweep)
     cascade = isinstance(client, CascadeClient)
     if cascade:
+        if assets is not _ASSETS_UNSET or prepared_assets is not None:
+            raise SystemOnePromptsError(diagnostic(
+                "error", "cascade-unsupported", "cascade-unsupported: cascade does not support assets",
+            ))
         bad_cases = []
         for index, case in enumerate(cases, 1):
             try:
-                client.preflight(state=case["state"], questions=definition.questions, headers=headers)
+                client.preflight(
+                    state=case["state"], questions=definition.questions, model=model,
+                    assets=case.get("assets"), headers=headers,
+                )
             except SystemOnePromptsError as error:
                 bad_cases.append(f"case {index}: {error}")
         if bad_cases:

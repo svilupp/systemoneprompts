@@ -448,9 +448,9 @@ def _eval(
                     sweep=sweep_plan,
                     cache_stats=(caching.stats if caching is not None else None),
                     file=file,
-                    assets=supplied_assets,
                     prepared_assets=prepared,
                     headers={"TypeSafe-Danger-Zone-Images": "true"} if experimental_images else None,
+                    **({"assets": supplied_assets} if definition.provider_plan is None else {}),
                 )
 
         result = asyncio.run(evaluate())

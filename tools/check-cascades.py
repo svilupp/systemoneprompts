@@ -61,6 +61,13 @@ class Endpoint(BaseHTTPRequestHandler):
         if reply == "disconnect":
             self.close_connection = True
             return
+        if reply == "malformed":
+            self.wfile.write(
+                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+                b"invalid-size\r\nbody-secret\r\n0\r\n\r\n"
+            )
+            self.close_connection = True
+            return
         if reply == "ok":
             data = json.dumps(
                 {
@@ -104,7 +111,7 @@ def exercise(server, cwd, label, command):
         "CLOUDFLARE_ACCOUNT_ID": "must-not-reroute-native",
     }
 
-    def invoke(replies, *args, code=0):
+    def invoke(replies, *args, code=0, state='{"message":"state-secret"}'):
         calls = server.calls = []
         server.replies = replies
         proc = subprocess.run(
@@ -112,7 +119,7 @@ def exercise(server, cwd, label, command):
             env=env,
             cwd=cwd,
             text=True,
-            input='{"message":"state-secret"}',
+            input=state,
             capture_output=True,
             check=False,
             timeout=8,
@@ -156,9 +163,13 @@ def exercise(server, cwd, label, command):
             assert event["timeout_ms"] == 1000, event
             if replies[i] in ("silent", 200):
                 assert event["reason"] == "timeout", event
-                # The attempt starts before the server sees the request. Check
-                # its duration here and bound time to process exit separately.
-                assert 900 <= event["elapsed_ms"] <= 1500, event
+                # The overall deadline clips the last attempt if earlier
+                # timers fired late. Bound cumulative waiting from dispatch.
+                elapsed_ms = sum(row["elapsed_ms"] for row in errors[: i + 1])
+                stalls = sum(reply in ("silent", 200) for reply in replies[: i + 1])
+                assert elapsed_ms >= 900 * stalls and event["elapsed_ms"] <= 1500, event
+            elif replies[i] == "malformed":
+                assert event["reason"] in ("response", "unexpected"), event
             elif replies[i] == "disconnect":
                 assert event["reason"] == "network", event
             else:
@@ -184,6 +195,11 @@ def exercise(server, cwd, label, command):
 
     run("ok")
     run("disconnect", "ok")
+    run("malformed", code=1)
+    _, errors, _, _ = invoke(
+        [], "run", "ticket.toml", "--json", code=1, state="secretStdin"
+    )
+    assert not errors
     run(307, code=1)
     _, elapsed = run(403, code=1)
     assert elapsed < 1000, elapsed
@@ -199,6 +215,9 @@ def exercise(server, cwd, label, command):
     valid = '{"state":{"message":"state-secret"},"labels":{"urgent":true}}\n'
     cases = cwd / "cases.jsonl"
     cases.write_text(valid + '{"state":{}}\n')
+    _, errors, _, _ = invoke([], *args, code=1)
+    assert not errors
+    cases.write_text(valid + "secretCase\n")
     _, errors, _, _ = invoke([], *args, code=1)
     assert not errors
     cases.write_text(valid * 3)

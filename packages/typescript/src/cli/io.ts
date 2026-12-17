@@ -39,12 +39,18 @@ export async function readText(path: string): Promise<string> {
   return readFile(path, "utf8");
 }
 
+export function jsonParseMessage(error: unknown, redact: boolean): string {
+  if (redact) return "invalid JSON";
+  return error instanceof Error ? error.message : String(error);
+}
+
 /** Parse JSON with a message that names the source instead of a bare "Unexpected token". */
-export function parseJson(text: string, what: string): unknown {
+export function parseJson(text: string, what: string, redact = false): unknown {
   try {
     return JSON.parse(text) as unknown;
   } catch (error) {
-    fail(`${what}: ${error instanceof Error ? error.message : String(error)}`);
+    // A redacted document diagnostic points to the start of the input.
+    fail(`${redact ? `${what}:1` : what}: ${jsonParseMessage(error, redact)}`);
   }
 }
 

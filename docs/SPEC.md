@@ -100,8 +100,10 @@ Use a monotonic clock. An attempt expires at the earlier of its own start plus T
 or the overall deadline. Disable inner retries and backoff. Advance immediately
 after an eligible failure, without transferring spare time to later entries.
 Three 1000 ms entries allow 3000 ms of scheduled waiting per call. Preflight,
-scheduling stalls, cleanup and output may add wall time. Cancel local work on
-expiry and ignore late results. Remote processing and charges may continue.
+scheduling stalls, cleanup and output may add wall time. For example, Python
+may wait for an outstanding DNS lookup when shutting down the event loop.
+Cancel local work on expiry and ignore late results. Remote processing and
+charges may continue.
 
 - Caller cancellation takes priority and ends the sequence. Use an abort
   signal in TypeScript or task cancellation in Python.

@@ -173,6 +173,27 @@ describe("TypeSafeClient", () => {
     ).rejects.toBeInstanceOf(TypeSafeTimeoutError);
   });
 
+  test("caller abort keeps the scalar deadline for a fetch that ignores the signal", async () => {
+    const controller = new AbortController();
+    const client = new TypeSafeClient({
+      apiKey: "test",
+      timeout: 20,
+      maxRetries: 0,
+      fetch: async (_url, init) => {
+        controller.abort();
+        expect(init?.signal?.aborted).toBe(true);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return jsonResponse({ model: "jev-test", answers: { q: noulAnswer }, usage });
+      },
+    });
+    await expect(
+      client.systemOne(
+        { state: {}, questions: { q: { type: "noul" } } },
+        { signal: controller.signal },
+      ),
+    ).rejects.toBeInstanceOf(TypeSafeTimeoutError);
+  });
+
   test("times out through a custom fetch", async () => {
     const client = new TypeSafeClient({
       apiKey: "test",

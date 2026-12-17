@@ -29,7 +29,7 @@ export async function runRun(
   const cascade = def.providerPlan ? createClient(def, options) : undefined;
 
   const stateText = options.state ? await readText(options.state) : await readStdin();
-  const state = parseJson(stateText, options.state ?? "<stdin>");
+  const state = parseJson(stateText, options.state ?? "<stdin>", Boolean(cascade));
   const assertState: StateAssert = createStateAssert(def.requires);
   assertState(state);
 

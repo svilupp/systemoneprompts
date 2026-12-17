@@ -324,7 +324,7 @@ export class TypeSafeClient {
       controller.abort();
     }, timeout);
     const abortFromCaller = () => {
-      clearTimeout(timer);
+      if (this.#cascadeNative) clearTimeout(timer);
       controller.abort(signal?.reason);
     };
     if (signal?.aborted) abortFromCaller();
