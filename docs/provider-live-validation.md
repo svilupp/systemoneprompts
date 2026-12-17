@@ -24,12 +24,14 @@ Both TypeScript and Python run every row below, with five variations per model
 
 | Provider | Models | Credentials |
 | --- | --- | --- |
-| TypeSafe | `jev-latest`, `jev-1.13.0` | `TYPESAFE_API_KEY` |
+| TypeSafe | `jev-1.16.0`, `jev-latest` | `TYPESAFE_API_KEY` |
 | OpenAI | `gpt-6-luna` | `OPENAI_API_KEY` |
 | OpenRouter | `~typesafe/jev-latest`, `typesafe/jev-1.13`, `openai/gpt-6-luna-decisions` | `OPENROUTER_API_KEY` |
 | Gemini | `gemini-decision-2` | `GEMINI_API_KEY` or `GOOGLE_API_KEY` |
 | Cloudflare | `clef`, `clef-2`, `clef-flash` and their `@cf/cloudflare/` aliases | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` |
 | Legacy Cloudflare | `typesafe/jev` (fixed catalog ID) | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` |
+
+To test the previous native pin separately, use `--provider typesafe --model jev-1.13.0`.
 
 ## Direct Decisions checks
 

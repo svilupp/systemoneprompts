@@ -5,6 +5,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runEval } from "../src/cli/eval.js";
+import { createClient } from "../src/cli/io.js";
 import { createCachingFetch } from "../src/dev/index.js";
 import * as factors from "../src/factors/evaluate.js";
 import {
@@ -322,6 +323,76 @@ test("preflight checks later credentials, endpoint and provider-specific limits 
   await expect(client.systemOne(request, { headers: {} })).rejects.toThrow("cascade-unsupported");
   expect(fetch).not.toHaveBeenCalled();
   expect(log).not.toHaveBeenCalled();
+});
+
+test("preferred models table and literal match the legacy plan and locate preflight errors", async () => {
+  const definition = (id: string) =>
+    parseDefinition(
+      corpus.definitions.find((example) => example.id === id)!.toml + corpus.questions_toml,
+      {
+        filename: "route.toml",
+      },
+    );
+  const preferred = definition("models-preferred");
+  const legacy = parseDefinition(
+    "[provider]\ntimeout_ms = 1000\ncascade = [{name='typesafe', model='jev-1.16.0'}, " +
+      "{name='openrouter', model='typesafe/jev-1.16'}, {name='openai', model='gpt-6-luna'}]\n" +
+      corpus.questions_toml,
+  );
+  expect(preferred.providerPlan).toEqual(legacy.providerPlan!);
+  expect(preferred.meta).toEqual({});
+  const metadata = definition("models-array-tables");
+  expect(metadata.meta).toEqual({ name: "ticket-metadata" });
+
+  const fetch = mock(async () => Response.json(native));
+  const literal = new CascadeClient(
+    {
+      timeoutMs: 1000,
+      models: [{ provider: "typesafe", model: "jev-1.16.0" }, { provider: "openrouter" }],
+    },
+    { fetch },
+  );
+  const result = await literal.systemOne(request);
+  expect(result.attempts).toMatchObject([
+    { index: 1, provider: "typesafe", requested_model: "jev-1.16.0", outcome: "success" },
+  ]);
+  for (const plan of [
+    { models: [{ provider: "openai", name: "gpt-6-luna", model: "gpt-6-luna" }] },
+    { models: [{ model: "gpt-6-luna" }] },
+    { models: [{ provider: "openai" }], cascade: [{ name: "openai" }] },
+    { models: [{ provider: "openai" }], timeout_ms: 1000 },
+    { models: [] },
+  ])
+    expect(() => new CascadeClient(plan as never, { fetch })).toThrow(
+      expect.objectContaining({
+        diagnostics: [expect.objectContaining({ code: "cascade-entry" })],
+      }),
+    );
+
+  process.env.OPENROUTER_API_KEY = "";
+  const tables = definition("models-array-tables");
+  const routed = parseDefinition(
+    "[cascade]\ntimeout_ms = 500\n[[cascade.models]]\nprovider = 'typesafe'\n" +
+      "[[cascade.models]]\nprovider = 'openrouter'\nname = 'typesafe/jev-1.16'\n" +
+      corpus.questions_toml,
+    { filename: "route.toml" },
+  );
+  expect(tables.providerPlan?.cascade).toHaveLength(3);
+  const missing = (() => {
+    try {
+      createClient(routed, {});
+    } catch (error) {
+      return error;
+    }
+  })();
+  expect(missing).toBeInstanceOf(SystemOnePromptsError);
+  expect((missing as SystemOnePromptsError).diagnostics[0]).toMatchObject({
+    code: "missing-credentials",
+    filename: "route.toml",
+    line: 5,
+  });
+  expect(() => createClient(routed, { model: "pinned" })).toThrow("cascade-conflict");
+  expect(fetch).toHaveBeenCalledTimes(1);
 });
 
 test("cascade rejects explicit and global transport wrappers before sending", () => {

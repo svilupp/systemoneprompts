@@ -32,6 +32,7 @@ from systemoneprompts import (
 from systemoneprompts.cli import _live_client
 from systemoneprompts.diagnostics import SourceLocation
 from systemoneprompts.evaluation import execute_eval
+from systemoneprompts.provider import create_client
 
 LOGGER = "systemoneprompts.cascade"
 
@@ -286,6 +287,65 @@ def test_cascade_preflights_all_destinations_and_rejects_calls_outside_context(m
 
     asyncio.run(run())
     assert not events(caplog)
+
+
+def _corpus_definition(identifier):
+    case = next(case for case in CORPUS["definitions"] if case["id"] == identifier)
+    return parse_definition(case["toml"] + CORPUS["questions_toml"], filename="route.toml")
+
+
+def test_preferred_models_match_legacy_plan_literal_and_preflight_location(monkeypatch, caplog):
+    preferred = _corpus_definition("models-preferred")
+    legacy = parse_definition(
+        "[provider]\ntimeout_ms = 1000\ncascade = [{name='typesafe', model='jev-1.16.0'}, "
+        "{name='openrouter', model='typesafe/jev-1.16'}, {name='openai', model='gpt-6-luna'}]\n"
+        + CORPUS["questions_toml"]
+    )
+    assert preferred.provider_plan == legacy.provider_plan
+    assert preferred.meta == {}
+    assert _corpus_definition("models-array-tables").meta == {"name": "ticket-metadata"}
+
+    calls = []
+
+    async def handle(request):
+        calls.append(json.loads(request.content)["model"])
+        return httpx2.Response(200, json=NATIVE)
+
+    inject(monkeypatch, handle)
+
+    async def run():
+        plan = {"timeout_ms": 1000, "models": [{"provider": "typesafe", "model": "jev-1.16.0"}, {"provider": "openrouter"}]}
+        async with CascadeClient(plan, environ=ENV) as client:
+            return await client.system_one(**REQUEST)
+
+    result = asyncio.run(run())
+    assert calls == ["jev-1.16.0"]
+    assert [(a["provider"], a["requested_model"], a["outcome"]) for a in result["attempts"]] == [
+        ("typesafe", "jev-1.16.0", "success"),
+    ]
+    for plan in (
+        {"models": [{"provider": "openai", "name": "gpt-6-luna", "model": "gpt-6-luna"}]},
+        {"models": [{"model": "gpt-6-luna"}]},
+        {"models": [{"provider": "openai"}], "cascade": [{"name": "openai"}]},
+        {"models": [{"provider": "openai"}], "timeoutMs": 1000},
+        {"models": []},
+    ):
+        with pytest.raises(SystemOnePromptsError) as invalid:
+            CascadeClient(plan, environ=ENV)  # type: ignore[arg-type]
+        assert invalid.value.diagnostic.code == "cascade-entry"
+
+    routed = parse_definition(
+        "[cascade]\ntimeout_ms = 500\n[[cascade.models]]\nprovider = 'typesafe'\n"
+        "[[cascade.models]]\nprovider = 'openrouter'\nname = 'typesafe/jev-1.16'\n"
+        + CORPUS["questions_toml"],
+        filename="route.toml",
+    )
+    with pytest.raises(SystemOnePromptsError) as missing:
+        create_client(routed, env={**ENV, "OPENROUTER_API_KEY": ""})
+    diagnostic = missing.value.diagnostic
+    assert (diagnostic.code, diagnostic.filename, diagnostic.line) == ("missing-credentials", "route.toml", 5)
+    with pytest.raises(SystemOnePromptsError, match="cascade-conflict"):
+        create_client(routed, model="pinned", env=ENV)
 
 
 def test_cascade_closes_all_pools_once_if_context_setup_fails(monkeypatch, caplog):

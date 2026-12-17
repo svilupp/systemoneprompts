@@ -17,6 +17,7 @@ from .json_values import (
     js_json_dumps,
     parse_json,
 )
+from .model import DEFAULT_MODEL
 
 CacheMode = Literal["read-write", "read-only", "refresh"]
 SYSTEMONE_PATH = "/v1/systemone"
@@ -171,7 +172,7 @@ def create_caching_fetch(
 
         if not miss_ids:
             payload = {
-                "model": _first_reported_model(hits) or model or "jev-latest",
+                "model": _first_reported_model(hits) or model or DEFAULT_MODEL,
                 "answers": {question_id: hits[question_id].answer for question_id in ids},
                 "usage": {"input_tokens": 0, "output_tokens": 0},
             }
@@ -223,7 +224,7 @@ def create_caching_fetch(
             (result.get("model") if result and isinstance(result.get("model"), str) else None)
             or _first_reported_model(hits)
             or model
-            or "jev-latest"
+            or DEFAULT_MODEL
         )
         for question_id, answer in valid_live.items():
             digest = question_hash(

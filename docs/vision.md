@@ -11,8 +11,8 @@ Set `TYPESAFE_API_KEY`, then run either package's example:
 systemoneprompts run examples/13-native-images/rectangle.toml --state examples/13-native-images/state.json --assets examples/13-native-images/assets.json --experimental-images --json
 ```
 
-Pin `jev-1.14.0` for Box. As of 2026-10-16, `jev-preview` selects 1.14 and
-`jev-latest` selects 1.13. Images work with both 1.13 and 1.14; Box needs 1.14.
+The Box example pins `jev-1.14.0`, the version used to validate Box.
+The image tests also covered Jev 1.13 for non-Box questions.
 TypeSafe marks this API experimental. `--experimental-images` sends
 `TypeSafe-Danger-Zone-Images: true`. Programmatic clients require that header too.
 OpenAI, Gemini, OpenRouter, Cloudflare Decisions, and legacy Cloudflare/Jev reject

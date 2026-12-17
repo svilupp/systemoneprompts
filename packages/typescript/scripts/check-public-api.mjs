@@ -25,6 +25,7 @@ for (const name of [
   "CascadeClient",
   "CascadeError",
   "CascadePlan",
+  "CascadeModels",
   "TypeSafeClient",
   "OpenAIDecisionsClient",
   "OpenAIDecisionsError",

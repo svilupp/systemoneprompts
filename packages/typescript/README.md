@@ -120,12 +120,19 @@ Noul, Choice, and Score answer shapes for factor evaluation.
 ### Model cascades
 
 Add this table to the quick start definition and regenerate the module.
-Set credentials for every provider. Each can receive the full input.
+The list order sets priority. In each entry, `provider` selects the endpoint
+and credentials, and `model` is the exact model ID sent there. The first two
+entries reach Jev 1.16 through native TypeSafe and OpenRouter, each with its
+own key and model ID.
 
 ```toml
-[provider]
+[cascade]
 timeout_ms = 1000
-cascade = [{ name = "openai" }, { name = "gemini" }]
+models = [
+  { provider = "typesafe", model = "jev-1.16.0" },
+  { provider = "openrouter", model = "typesafe/jev-1.16" },
+  { provider = "openai", model = "gpt-6-luna" },
+]
 ```
 
 ```ts
@@ -140,12 +147,17 @@ console.log(result.attempts, evaluateFactors(result.answers));
 ```
 
 For a plan shared across definitions, pass a literal such as
-`{ timeoutMs: 1000, cascade: [{ name: "openai" }, { name: "gemini" }] }`
-to the constructor. Pass `{ signal }` as the second argument to `systemOne`
+`{ timeoutMs: 1000, models: [{ provider: "typesafe" }, { provider: "openai", model: "gpt-6-luna" }] }`
+(`CascadeModels`) to the constructor. The generated `providerPlan` keeps its
+normalized `CascadePlan` shape, `{ cascade: [{ name: provider, model }] }`,
+for both TOML forms. Legacy `[provider]` tables with
+`cascade = [{ name = "typesafe", model = "..." }]` still work. Pass `{ signal }` as the second argument to `systemOne`
 to cancel the whole call.
 
 The first valid result wins. Each entry gets one attempt, using its own
-default model unless pinned. A one-entry list sets a deadline without
+default model unless pinned. Configure credentials for every provider and
+only include destinations allowed to receive the entire input.
+A one-entry list sets a deadline without
 fallback. The default is 10 seconds per attempt. Only timeouts, network
 failures and HTTP 408, 429 and 5xx advance.
 Every failed attempt emits an ERROR log. Inspect `CascadeError.attempts`
@@ -173,7 +185,7 @@ and `--base-url` to override them.
 
 | Provider | Key | Default model | Base URL / environment override |
 | --- | --- | --- | --- |
-| `typesafe` | `TYPESAFE_API_KEY` | `jev-latest` | `https://api.typesafe.ai` / `TYPESAFE_BASE_URL` |
+| `typesafe` | `TYPESAFE_API_KEY` | `jev-1.16.0` | `https://api.typesafe.ai` / `TYPESAFE_BASE_URL` |
 | `gemini` | `GEMINI_API_KEY` or `GOOGLE_API_KEY` | `gemini-decision-2` | `https://generativelanguage.googleapis.com/v1beta` / `GEMINI_BASE_URL` |
 | `openai` | `OPENAI_API_KEY` | `gpt-6-luna` | `https://api.openai.com/v1` / `OPENAI_BASE_URL` |
 | `openrouter` | `OPENROUTER_API_KEY` | `~typesafe/jev-latest` | `https://openrouter.ai/api/alpha` / `OPENROUTER_BASE_URL` |
@@ -195,7 +207,7 @@ code. Keep API keys outside TOML and generated modules. Generated metadata retai
 ### Native TypeSafe
 
 Default. `TYPESAFE_API_KEY` authenticates against `https://api.typesafe.ai`.
-Send TypeSafe model ids such as `jev-1.13.0` or `jev-latest`.
+The native default is `jev-1.16.0`. Pin `jev-latest` explicitly to follow the moving alias.
 
 ```ts
 const client = new TypeSafeClient(); // TYPESAFE_API_KEY
@@ -203,8 +215,9 @@ const client = new TypeSafeClient(); // TYPESAFE_API_KEY
 
 ### Legacy Cloudflare Jev
 
-In TypeSafe mode, `CLOUDFLARE_ACCOUNT_ID` selects this route even when
+For a single TypeSafe provider, `CLOUDFLARE_ACCOUNT_ID` selects this route even when
 `TYPESAFE_API_KEY` is also set. Unset the account ID to call native TypeSafe.
+A `typesafe` cascade entry always uses native TypeSafe.
 Explicit OpenAI, Gemini, OpenRouter, and Cloudflare providers ignore this legacy switch.
 
 Set `cloudflareAccountId` (or `CLOUDFLARE_ACCOUNT_ID`). The client then treats
@@ -437,7 +450,7 @@ Labels are Choice strings, Noul Booleans, or integer Score levels.
 `--sweep <factor>` compares thresholds.
 
 For TypeSafe, CLI model precedence is `--model`, TOML `model`, `TYPESAFE_MODEL`,
-`TYPESAFE_DEFAULT_MODEL`, then `jev-latest`. In legacy Cloudflare Jev mode `--model` does
+`TYPESAFE_DEFAULT_MODEL`, then `jev-1.16.0`. In legacy Cloudflare Jev mode `--model` does
 not change the catalog id `typesafe/jev`; the reported `response.model` is
 whatever Cloudflare returned.
 
@@ -506,9 +519,8 @@ See [live checks](live/README.md) for the model list and setup.
 ## Native images and Box
 
 Native TypeSafe accepts PNG/JPEG image assets with explicit experimental opt-in.
-Pin `model = "jev-1.14.0"` for `type = "box"`; `jev-latest` still selects 1.13
-as of 2026-10-16. Images work with 1.13 and 1.14. Other provider routes reject
-images and Box locally.
+The Box example pins `model = "jev-1.14.0"` for `type = "box"`.
+Other provider routes reject images and Box locally.
 
 ```sh
 systemoneprompts run examples/13-native-images/rectangle.toml --state examples/13-native-images/state.json --assets examples/13-native-images/assets.json --experimental-images --cache --json

@@ -1,7 +1,6 @@
 title = "Taxonomy walk helper"
 version = "0.1.0"
 description = "The walk is in run.ts; this file documents the leaf questions."
-model = "jev-latest"
 
 [requires]
 "listing.title" = "string"

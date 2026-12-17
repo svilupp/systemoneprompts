@@ -18,12 +18,12 @@ CLI = {
     "Python": [str(ROOT / "packages/python/.venv/bin/systemoneprompts")],
 }
 DEFINITION = """
-[provider]
+[cascade]
 timeout_ms = 1000
-cascade = [
-  { name = "typesafe", model = "first" },
-  { name = "openrouter", model = "second" },
-  { name = "typesafe", model = "third" },
+models = [
+  { provider = "typesafe" },
+  { provider = "openrouter", model = "second" },
+  { provider = "typesafe", model = "third" },
 ]
 
 [requires]
@@ -36,8 +36,18 @@ instructions = "Is `message` urgent?"
 [factors]
 escalate = { ref = "urgent", noul = { gte = 0.8 } }
 """
+# The legacy `[provider]` form must keep producing the same route.
+LEGACY = """
+[provider]
+timeout_ms = 1000
+cascade = [
+  { name = "typesafe" },
+  { name = "openrouter", model = "second" },
+  { name = "typesafe", model = "third" },
+]
+"""
 ROUTES = [
-    ("/v1/systemone", "Bearer native-secret", "first"),
+    ("/v1/systemone", "Bearer native-secret", "jev-1.16.0"),
     ("/alpha/decisions", "Bearer router-secret", "second"),
     ("/v1/systemone", "Bearer native-secret", "third"),
 ]
@@ -114,7 +124,6 @@ def exercise(server, cwd, label, command):
         "TYPESAFE_API_KEY": "native-secret",
         "OPENROUTER_BASE_URL": url + "/alpha",
         "OPENROUTER_API_KEY": "router-secret",
-        "CLOUDFLARE_ACCOUNT_ID": "must-not-reroute-native",
     }
 
     def invoke(replies, *args, code=0, state='{"message":"state-secret"}'):
@@ -155,9 +164,9 @@ def exercise(server, cwd, label, command):
             json.loads(proc.stdout) if proc.stdout.strip() else None,
         )
 
-    def run(*replies, code=0):
+    def run(*replies, code=0, definition="ticket.toml"):
         calls, errors, elapsed, data = invoke(
-            replies, "run", "ticket.toml", "--json", code=code
+            replies, "run", definition, "--json", code=code
         )
         assert [call[1:] for call in calls] == ROUTES[: len(replies)], calls
         assert len(errors) == len(calls) - int(code == 0), errors
@@ -194,6 +203,11 @@ def exercise(server, cwd, label, command):
                 assert all(event[k] == v for k, v in row.items()), (event, row)
         return [round((call[0] - calls[0][0]) * 1000) for call in calls], elapsed
 
+    calls, errors, _, native = invoke(["ok"], "run", "native.toml", "--json")
+    assert calls[0][1:] == ROUTES[0] and not errors
+    assert native["model"] == "resolved-jev-1.16.0"
+
+    env["CLOUDFLARE_ACCOUNT_ID"] = "must-not-reroute-native"
     # Extra wire fields must never impersonate client-generated history.
     calls, errors, _, scalar = invoke(["ok"], "run", "scalar.toml", "--json")
     assert calls[0][1:] == ROUTES[1] and not errors
@@ -201,6 +215,11 @@ def exercise(server, cwd, label, command):
 
     run("ok")
     run("disconnect", "ok")
+    run("ok", definition="legacy.toml")
+    run(503, "ok", definition="legacy.toml")
+    # A root cascade cannot also select a scalar provider; nothing is sent.
+    _, errors, _, _ = invoke([], "run", "conflict.toml", "--json", code=1)
+    assert not errors
     run("malformed", code=1)
     run("malformed-headers", code=1)
     run("partial-headers", code=1)
@@ -249,9 +268,12 @@ def main():
             with tempfile.TemporaryDirectory(prefix="cascade-") as tmp:
                 cwd = Path(tmp)
                 (cwd / "ticket.toml").write_text(DEFINITION)
+                questions = DEFINITION[DEFINITION.index("[requires]") :]
+                (cwd / "legacy.toml").write_text(LEGACY + questions)
+                (cwd / "conflict.toml").write_text('provider = "typesafe"\n' + DEFINITION)
+                (cwd / "native.toml").write_text(questions)
                 (cwd / "scalar.toml").write_text(
-                    'provider = "openrouter"\nmodel = "second"\n'
-                    + DEFINITION[DEFINITION.index("[requires]") :]
+                    'provider = "openrouter"\nmodel = "second"\n' + questions
                 )
                 for label, command in CLI.items():
                     exercise(server, cwd, label, command)

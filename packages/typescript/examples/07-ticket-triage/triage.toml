@@ -1,7 +1,6 @@
 title = "Support ticket triage"
 version = "0.1.0"
 description = "Flagship workflow: seven questions from the TypeSafe how-to-build page"
-model = "jev-latest"
 owner = "support-platform"
 
 [requires]

@@ -431,7 +431,7 @@ test("vision cache preserves a complete mixed request on every miss and rejects 
       version: 1,
       endpoint: "https://api.typesafe.ai/v1/systemone",
       provider: "typesafe",
-      model: "jev-latest",
+      model: client.defaultModel,
       state: request.state,
       questions: request.questions,
       assets: request.assets,

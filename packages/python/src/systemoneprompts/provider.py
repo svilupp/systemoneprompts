@@ -25,7 +25,7 @@ from .definition import Definition, check_definition
 from .dev import create_cached_gemini_decisions_client, create_cached_openai_decisions_client
 from .diagnostics import SystemOnePromptsError, diagnostic, errors_of
 from .gemini_decisions import GEMINI_MODEL, GeminiDecisionsClient, GeminiDecisionsError
-from .locate import locate, locate_provider
+from .locate import locate, locate_route
 from .model import read_env_model, resolve_model
 from .openai_decisions import OpenAIDecisionsClient, OpenAIDecisionsError
 from .openrouter import openrouter_base_url, openrouter_cache_dir
@@ -164,7 +164,8 @@ def create_client(
         raise SystemOnePromptsError(errors)
     if definition.provider_plan is not None:
         index = definition.source_index
-        location = locate(index, table="provider", key="provider")
+        root = index.route_root or "provider"
+        location = locate(index, table=root, key=root)
         if any(value is not None for value in (
             provider, model, base_url, definition.provider, definition.model, definition.base_url,
         )):
@@ -177,7 +178,7 @@ def create_client(
             definition.provider_plan,
             environ=env,
             type_safe_default_model=read_env_model(env),
-            location=lambda position: locate_provider(index, "cascade", position),
+            location=lambda position: locate_route(index, None, position),
             question_location=locate(index, table="questions"),
         )
         return {"client": cascade, "model": None, "cache": None, "raw": cascade}

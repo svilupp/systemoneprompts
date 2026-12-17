@@ -73,9 +73,9 @@ test("empty client and bare cache asset maps share the ordinary text lane", asyn
   await client.systemOne({ state: {}, questions });
   await caching("https://api.typesafe.ai/v1/systemone", {
     method: "POST",
-    body: JSON.stringify({ state: {}, questions, model: "jev-latest", assets: {} }),
+    body: JSON.stringify({ state: {}, questions, model: client.defaultModel, assets: {} }),
   });
-  expect(seen).toEqual([{ state: {}, questions, model: "jev-latest" }]);
+  expect(seen).toEqual([{ state: {}, questions, model: client.defaultModel }]);
 });
 
 for (const defaultOptIn of ["true", "false"]) {

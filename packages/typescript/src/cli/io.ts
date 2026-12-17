@@ -13,7 +13,7 @@ import {
   hasErrors,
   SystemOnePromptsError,
 } from "../definition/diagnostics.js";
-import { locate, locateProvider } from "../definition/locate.js";
+import { locate, locateRoute } from "../definition/locate.js";
 import { parseDefinition } from "../definition/parse.js";
 import type { Definition } from "../definition/schema.js";
 import { type CachingFetch, createCachingFetch } from "../dev/cache.js";
@@ -89,7 +89,8 @@ export function createClient(
   const errors = errorsOf(checkDefinition(def));
   if (errors.length > 0) throw new SystemOnePromptsError(errors);
   if (def.providerPlan) {
-    const location = locate(def.source.index, { table: "provider", key: "provider" });
+    const root = def.source.index.routeRoot ?? "provider";
+    const location = locate(def.source.index, { table: root, key: root });
     const conflict =
       options.provider !== undefined ||
       options.model !== undefined ||
@@ -124,7 +125,7 @@ export function createClient(
     return {
       client: new CascadeClient(def.providerPlan, {
         typeSafeDefaultModel: readEnvModel(),
-        location: (position) => locateProvider(def.source.index, "cascade", position),
+        location: (position) => locateRoute(def.source.index, undefined, position),
         questionLocation: locate(def.source.index, { table: "questions" }),
       }),
     };

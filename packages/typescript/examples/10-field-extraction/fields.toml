@@ -1,6 +1,5 @@
 title = "Invoice field extraction"
 version = "0.1.0"
-model = "jev-latest"
 
 [requires]
 "invoice.text" = "string"

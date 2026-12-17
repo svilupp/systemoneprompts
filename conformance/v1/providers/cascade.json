@@ -23,6 +23,31 @@
       "toml": "[provider]\ntimeout_ms = 1.0\n[[provider.cascade]]\nname = 'openrouter'\nmodel = ' a '\n[[provider.cascade]]\nname = 'openrouter'\nmodel = 'b'\n",
       "plan": {"timeout_ms": 1, "cascade": [{"name": "openrouter", "model": "a"}, {"name": "openrouter", "model": "b"}]}
     },
+    {
+      "id": "models-preferred",
+      "toml": "[cascade]\ntimeout_ms = 1000\nmodels = [\n  { provider = \"typesafe\", model = \"jev-1.16.0\" },\n  { provider = \"openrouter\", model = \"typesafe/jev-1.16\" },\n  { provider = \"openai\", model = \"gpt-6-luna\" },\n]\n",
+      "plan": {"timeout_ms": 1000, "cascade": [{"name": "typesafe", "model": "jev-1.16.0"}, {"name": "openrouter", "model": "typesafe/jev-1.16"}, {"name": "openai", "model": "gpt-6-luna"}]}
+    },
+    {
+      "id": "models-array-tables",
+      "toml": "name = 'ticket-metadata'\n[cascade]\ntimeout_ms = 500\n[[cascade.models]]\nprovider = 'typesafe'\n[[cascade.models]]\nprovider = 'typesafe'\nname = ' jev-1.14.0 '\n[[cascade.models]]\nname = 'gemini'\nmodel = 'gemini-decision-2'\n",
+      "plan": {"timeout_ms": 500, "cascade": [{"name": "typesafe"}, {"name": "typesafe", "model": "jev-1.14.0"}, {"name": "gemini", "model": "gemini-decision-2"}]}
+    },
+    {
+      "id": "models-dotted",
+      "toml": "cascade.timeout_ms = 20\ncascade.models = [{provider='cloudflare', model='clef-2'}]\n",
+      "plan": {"timeout_ms": 20, "cascade": [{"name": "cloudflare", "model": "clef-2"}]}
+    },
+    {
+      "id": "models-inline-default",
+      "toml": "cascade = {models = [{name='openai'}]}\n",
+      "plan": {"timeout_ms": 10000, "cascade": [{"name": "openai"}]}
+    },
+    {
+      "id": "legacy-canonical-entries",
+      "toml": "[provider]\ncascade = [{provider='openrouter', name='typesafe/jev-1.16'}, {provider='openai', model='gpt-6-luna'}]\n",
+      "plan": {"timeout_ms": 10000, "cascade": [{"name": "openrouter", "model": "typesafe/jev-1.16"}, {"name": "openai", "model": "gpt-6-luna"}]}
+    },
     {"id": "empty-table", "toml": "[provider]\n", "code": "provider-value", "line": 1},
     {"id": "empty-inline", "toml": "provider = {}\n", "code": "provider-value", "line": 1},
     {"id": "timeout-only", "toml": "[provider]\ntimeout_ms = 20\n", "code": "provider-value", "line": 1},
@@ -45,7 +70,27 @@
     {"id": "root-url", "toml": "base_url='http://example.invalid'\n[provider]\ncascade = [{name='openai'}]\n", "code": "cascade-conflict", "line": 1},
     {"id": "assets", "toml": "[provider]\ncascade = [{name='typesafe'}]\n[assets.screenshot]\nruntime=true\n", "code": "cascade-unsupported", "line": 3},
     {"id": "box", "toml": "[provider]\ncascade = [{name='typesafe'}]\n[questions.target]\ntype='box'\ninstructions='Find it'\n", "code": "cascade-unsupported", "line": 3},
-    {"id": "asset-reference", "toml": "[provider]\ncascade = [{name='typesafe'}]\n[questions.target]\ntype='noul'\ninstructions='<asset:screenshot>'\n", "code": "cascade-unsupported", "line": 5}
+    {"id": "asset-reference", "toml": "[provider]\ncascade = [{name='typesafe'}]\n[questions.target]\ntype='noul'\ninstructions='<asset:screenshot>'\n", "code": "cascade-unsupported", "line": 5},
+    {"id": "models-all-three", "toml": "[[cascade.models]]\nprovider = 'openai'\n[[cascade.models]]\nprovider = 'openai'\nname = 'gpt-6-luna'\nmodel = 'gpt-6-luna'\n", "code": "cascade-entry", "line": 3, "entry": 2},
+    {"id": "models-missing-provider", "toml": "[cascade]\nmodels = [{model='jev-1.16.0'}]\n", "code": "cascade-entry", "line": 2, "entry": 1},
+    {"id": "models-invalid-provider", "toml": "[cascade]\nmodels = [{provider='typesafe/jev-1.16', model='x'}]\n", "code": "cascade-entry", "line": 2, "entry": 1},
+    {"id": "models-bare-string", "toml": "[cascade]\nmodels = ['jev-1.16.0']\n", "code": "cascade-entry", "line": 2, "entry": 1},
+    {"id": "models-blank-alias", "toml": "[cascade]\nmodels = [{provider='openai', name=' '}]\n", "code": "cascade-entry", "line": 2, "entry": 1},
+    {"id": "models-number-model", "toml": "[cascade]\nmodels = [{provider='openai', model=6}]\n", "code": "cascade-entry", "line": 2, "entry": 1},
+    {"id": "models-entry-url", "toml": "[cascade]\nmodels = [{provider='openai', base_url='http://example.invalid'}]\n", "code": "cascade-entry", "line": 2, "entry": 1},
+    {"id": "models-empty", "toml": "[cascade]\nmodels = []\n", "code": "cascade-entry", "line": 2},
+    {"id": "models-missing", "toml": "[cascade]\ntimeout_ms = 20\n", "code": "cascade-entry", "line": 1},
+    {"id": "models-scalar", "toml": "cascade = 'fast'\n", "code": "cascade-entry", "line": 1},
+    {"id": "models-legacy-list", "toml": "[cascade]\ncascade = [{provider='openai'}]\n", "code": "cascade-entry", "line": 2},
+    {"id": "models-unknown-field", "toml": "[cascade]\nmodels = [{provider='openai'}]\napi_key='secret-canary'\n", "code": "cascade-entry", "line": 3},
+    {"id": "models-timeout", "toml": "[cascade]\ntimeout_ms = 0\nmodels = [{provider='openai'}]\n", "code": "cascade-timeout", "line": 2},
+    {"id": "models-unsafe-integer", "toml": "[cascade]\ntimeout_ms=9007199254740992\nmodels = [{provider='openai'}]\n", "code": "cascade-timeout", "line": 2},
+    {"id": "models-root-provider", "toml": "provider = 'openai'\n[cascade]\nmodels = [{provider='openai'}]\n", "code": "cascade-conflict", "line": 1},
+    {"id": "models-provider-table", "toml": "[cascade]\nmodels = [{provider='openai'}]\n[provider]\ncascade = [{name='openai'}]\n", "code": "cascade-conflict", "line": 3},
+    {"id": "models-root-model", "toml": "model = 'pinned'\n[cascade]\nmodels = [{provider='openai'}]\n", "code": "cascade-conflict", "line": 1},
+    {"id": "models-root-url", "toml": "base_url = 'http://example.invalid'\n[cascade]\nmodels = [{provider='openai'}]\n", "code": "cascade-conflict", "line": 1},
+    {"id": "models-assets", "toml": "[cascade]\nmodels = [{provider='typesafe'}]\n[assets.screenshot]\nruntime=true\n", "code": "cascade-unsupported", "line": 3},
+    {"id": "models-box", "toml": "[cascade]\nmodels = [{provider='typesafe'}]\n[questions.target]\ntype='box'\ninstructions='Find it'\n", "code": "cascade-unsupported", "line": 3}
   ],
   "cutover": {
     "state": {"message": "A support ticket"},

@@ -16,14 +16,14 @@
 </head>
 <body>
 <h1 id="systemoneprompts-definition-contract">systemoneprompts definition contract</h1>
-<p>Package version: <code>0.4.0</code> for TypeScript and Python. Contract version: <code>v1</code>. Package versions and author-owned TOML <code>version</code> metadata are independent of the contract version.</p>
+<p>Package version: <code>0.5.0</code> for TypeScript and Python. Contract version: <code>v1</code>. Package versions and author-owned TOML <code>version</code> metadata are independent of the contract version.</p>
 <p>The TypeScript package is the reference implementation; the Python package is required to match the language-neutral rules below. Package-specific APIs may be idiomatic, but the parsed questions, state guarantees, factor truth tables, diagnostics, and generated artifacts must preserve the same behavior.</p>
 <h2 id="providers">Providers</h2>
 <p>A scalar TOML <code>provider</code> or CLI <code>--provider</code> selects one of five backends. The optional table form orders multiple calls as a <a href="#model-cascades">model cascade</a>.</p>
 <ul>
 <li><code>typesafe</code>: <code>TypeSafeClient</code>, native TypeSafe API, <code>TYPESAFE_API_KEY</code>.</li>
 </ul>
-<p>  The base URL is <code>https://api.typesafe.ai</code> (<code>TYPESAFE_BASE_URL</code> overrides it).   The default model is <code>jev-latest</code>; <code>TYPESAFE_DEFAULT_MODEL</code> can override it.   The CLI also accepts <code>TYPESAFE_MODEL</code>, ahead of <code>TYPESAFE_DEFAULT_MODEL</code>.</p>
+<p>  The base URL is <code>https://api.typesafe.ai</code> (<code>TYPESAFE_BASE_URL</code> overrides it).   The default model is <code>jev-1.16.0</code>. Override it with <code>TYPESAFE_DEFAULT_MODEL</code>.   The CLI also accepts <code>TYPESAFE_MODEL</code>, ahead of <code>TYPESAFE_DEFAULT_MODEL</code>.</p>
 <ul>
 <li><code>openai</code>: <code>OpenAIDecisionsClient</code>, direct OpenAI Decisions API,</li>
 </ul>
@@ -43,43 +43,48 @@
 <p>Single-provider selection is CLI &gt; TOML &gt; <code>typesafe</code>. An explicit model pin survives provider selection. TOML <code>base_url</code> and CLI <code>--base-url</code> override the selected endpoint; credentials stay outside definitions. Provider limits and cache scopes are specified below.</p>
 <p>Legacy <code>TypeSafeClient</code> Cloudflare mode remains separate: in <code>typesafe</code> mode, <code>CLOUDFLARE_ACCOUNT_ID</code> selects the fixed <code>typesafe/jev</code> catalog model. It requires string-only Score levels and cannot be combined with a custom TypeSafe base URL.</p>
 <h2 id="model-cascades">Model cascades</h2>
-<p>Use a <code>[provider]</code> table in place of a scalar provider to try one or more models in order. The same sequence applies to the entire set of questions.</p>
+<p>Use a root <code>[cascade]</code> table in place of a scalar provider to try one or more models in order. Each entry's <code>provider</code> selects the endpoint and credentials, and <code>model</code> is the model ID sent to that provider. A model ID alone never identifies an endpoint or credentials. The same sequence applies to the entire set of questions.</p>
 <pre><code>
-[provider]
+[cascade]
 
 
 timeout_ms = 1000
 
 
-cascade = [
+models = [
 
 
-  { name = &quot;openai&quot;, model = &quot;gpt-6-luna&quot; },
+  { provider = &quot;typesafe&quot;, model = &quot;jev-1.16.0&quot; },
 
 
-  { name = &quot;gemini&quot;, model = &quot;gemini-decision-2&quot; },
+  { provider = &quot;openrouter&quot;, model = &quot;typesafe/jev-1.16&quot; },
 
 
-  { name = &quot;cloudflare&quot;, model = &quot;clef-2&quot; },
+  { provider = &quot;openai&quot;, model = &quot;gpt-6-luna&quot; },
 
 
 ]
 
 
 </code></pre>
+<p>Native TypeSafe and OpenRouter can serve the same upstream model under different endpoints, credentials and model IDs, so pin each one explicitly.</p>
 <h3 id="configuration">Configuration</h3>
 <ul>
-<li>Require a nonempty <code>cascade</code> array of tables. Each must contain a <code>name</code></li>
+<li>Require a nonempty <code>models</code> array of tables. Each entry must contain a</li>
 </ul>
-<p>  from the five providers above and may contain a nonblank <code>model</code>. Trim   pins and resolve omitted models independently. Repeating a provider   with a different model is valid. One entry sets a deadline for a single model.</p>
+<p>  <code>provider</code> from the five providers above and may contain a nonblank string   <code>model</code>. Trim pins and resolve omitted models independently. Repeating a   provider with a different model is valid. One entry sets a deadline for a   single model. Inline arrays, <code>[[cascade.models]]</code> array-of-tables and   dotted keys are equivalent TOML spellings.</p>
+<ul>
+<li>The legacy form remains valid: a <code>[provider]</code> table whose <code>cascade</code> array</li>
+</ul>
+<p>  holds entries such as <code>{ name = "typesafe", model = "..." }</code>. In   either list, an entry without <code>provider</code> uses <code>name</code> as the provider. With   <code>provider</code> present, <code>name</code> is a legacy alias for <code>model</code>. An entry with   <code>provider</code>, <code>name</code> and <code>model</code> together is invalid even when the values   match. Root metadata <code>name</code> keeps no routing meaning.</p>
 <ul>
 <li><code>timeout_ms</code> applies to each entry and defaults to 10000. Accept integer-valued</li>
 </ul>
 <p>  numbers from 1 to 2147483647. Reject booleans and a total budget above   9007199254740991 ms (<code>cascade-timeout</code>).</p>
 <ul>
-<li>Use <code>provider-value</code> for a table missing <code>cascade</code>. Invalid lists, entries</li>
+<li>Use <code>provider-value</code> for a <code>[provider]</code> table missing <code>cascade</code>. A root</li>
 </ul>
-<p>  and unexpected fields, including per-entry timeouts, yield <code>cascade-entry</code>.   Root <code>model</code> and <code>base_url</code>, CLI <code>--provider</code>, <code>--model</code>, <code>--base-url</code> and   per-call model overrides conflict with a cascade (<code>cascade-conflict</code>).</p>
+<p>  <code>cascade</code> that is not a table with <code>models</code>, invalid lists and entries   (missing or unsupported provider, bare strings, blank or non-string models   or aliases) and unexpected fields, including per-entry timeouts, yield   <code>cascade-entry</code>. A root <code>cascade</code> with any root <code>provider</code> (scalar or table),   root <code>model</code> and <code>base_url</code> in either form, CLI <code>--provider</code>, <code>--model</code>,   <code>--base-url</code> and per-call model overrides conflict with a cascade   (<code>cascade-conflict</code>).</p>
 <ul>
 <li>Use the provider's existing credentials and environment endpoint. The CLI</li>
 </ul>
@@ -88,7 +93,7 @@ cascade = [
 <li>Cascades accept text and JSON. Assets, Box, experimental image flags and</li>
 </ul>
 <p>  the development cache (<code>--cache</code> or <code>--cache-root</code>) are unsupported   (<code>cascade-unsupported</code>). Python's offline <code>run --answers</code> still makes no calls.</p>
-<p>The parsers and generated modules expose <code>providerPlan</code> (TypeScript, with <code>timeoutMs</code>) or <code>provider_plan</code> (Python, with <code>timeout_ms</code>) for this form. The ordered plan stays separate from scalar metadata. Both package roots export <code>CascadeClient</code>, which accepts a generated or literal plan. In Python use <code>async with CascadeClient(provider_plan) as client</code> to own the async HTTP pools. A client can serve concurrent calls. Every call starts at position one.</p>
+<p>The parsers and generated modules normalize both forms to the same <code>providerPlan</code> (TypeScript, with <code>timeoutMs</code>) or <code>provider_plan</code> (Python, with <code>timeout_ms</code>): an ordered <code>cascade</code> of <code>{ name, model? }</code> entries in which <code>name</code> is the provider. The normalized plan stays separate from scalar metadata. Both package roots export <code>CascadeClient</code>, which accepts a generated plan or a literal in either shape. Prefer <code>{ models: [{ provider, model }], timeoutMs }</code> (<code>CascadeModels</code>; Python <code>timeout_ms</code>) for new literals; the read type of generated plans stays <code>CascadePlan</code>. In Python use <code>async with CascadeClient(provider_plan) as client</code> to own the async HTTP pools. A client can serve concurrent calls. Every call starts at position one.</p>
 <h3 id="execution-and-failure">Execution and failure</h3>
 <p>Check and generation stay offline. Validate the entire route, including all credentials, endpoints and provider-specific request limits, before the first send. Preflight errors produce a diagnostic without an attempt log. Validate all eval inputs before dispatch. Each attempt uses the original input snapshot and the selected provider's encoding. Neither the plan nor <code>[data]</code> is sent.</p>
 <p>For N entries with timeout T, the overall deadline is dispatch time plus N × T. Use a monotonic clock. An attempt expires at the earlier of its own start plus T or the overall deadline. Disable inner retries and backoff. Advance immediately after an eligible failure, without transferring spare time to later entries. Three 1000 ms entries allow 3000 ms of scheduled waiting per call. Preflight, scheduling stalls, cleanup and output may add wall time. For example, Python may wait for an outstanding DNS lookup when shutting down the event loop. Cancel local work on expiry and ignore late results. Remote processing and charges may continue.</p>
@@ -114,7 +119,7 @@ cascade = [
 <p><code>CascadeError</code> carries <code>call_id</code>, <code>attempts</code>, ordered original <code>causes</code> for programmatic inspection and <code>reason</code> of <code>terminal</code>, <code>exhausted</code> or <code>budget</code> (no time left to start another entry). Do not serialize the causes. A recovered CLI call succeeds. An unrecovered failure exits 1.</p>
 <p>Eval reports use <code>model = "cascade"</code> and ordered <code>cascade_cases</code> with one-based <code>case_index</code>, <code>call_id</code>, <code>attempts</code>, nullable one-based <code>winner_index</code> and <code>error</code> (null, the cascade error reason or <code>factor</code>). Factor errors retain the winner. Each case gets a fresh budget. Metrics and threshold sweeps describe the policy as a whole. Use one-entry runs for model-specific calibration.</p>
 <h2 id="definition-shape">Definition shape</h2>
-<p>A definition is a TOML document with optional scalar metadata (<code>title</code>, <code>version</code>, <code>description</code>, <code>model</code>, <code>provider</code>, <code>base_url</code>, plus other scalar keys) and recognized tables <code>[requires]</code>, <code>[questions]</code>, <code>[factors]</code>, <code>[assets]</code>, <code>[data]</code> and the optional <code>[provider]</code> form described above. Unknown top-level tables produce warnings and are not silently interpreted. <code>model</code> is an optional non-empty string; a blank model is an error. A scalar <code>provider</code> must be exactly <code>"typesafe"</code>, <code>"openai"</code>, <code>"cloudflare"</code>, <code>"gemini"</code>, or <code>"openrouter"</code>; invalid values produce a positioned <code>provider-value</code> error. The parser exposes <code>Definition.provider</code> and preserves valid selection in <code>meta.provider</code>. Omitting it preserves existing behavior.</p>
+<p>A definition is a TOML document with optional scalar metadata (<code>title</code>, <code>version</code>, <code>description</code>, <code>model</code>, <code>provider</code>, <code>base_url</code>, plus other scalar keys) and recognized tables <code>[requires]</code>, <code>[questions]</code>, <code>[factors]</code>, <code>[assets]</code>, <code>[data]</code> and the optional <code>[cascade]</code> and legacy <code>[provider]</code> forms described above. The root <code>cascade</code> key is reserved for the route and is never metadata. Unknown top-level tables produce warnings and are not silently interpreted. <code>model</code> is an optional non-empty string; a blank model is an error. A scalar <code>provider</code> must be exactly <code>"typesafe"</code>, <code>"openai"</code>, <code>"cloudflare"</code>, <code>"gemini"</code>, or <code>"openrouter"</code>; invalid values produce a positioned <code>provider-value</code> error. The parser exposes <code>Definition.provider</code> and preserves valid selection in <code>meta.provider</code>. Omitting it preserves existing behavior.</p>
 <p>The parser throws only for invalid TOML. Structural problems are returned as diagnostics and the invalid entry is omitted. <code>checkDefinition</code>/<code>check_definition</code> adds cross-cutting reference, conflict, cycle, and lint diagnostics.</p>
 <h2 id="application-data">Application data</h2>
 <p><code>[data]</code> is an optional application-owned namespace. Its root must be a TOML table. Beneath it, arbitrary nested JSON-compatible objects, arrays, strings, booleans, finite numbers, and arrays of tables are preserved verbatim. TOML dates/times and other non-JSON values are rejected with diagnostics. An absent or invalid data tree is represented as an empty object/dictionary when the definition is returned; invalid definitions still fail normal checking and generation.</p>

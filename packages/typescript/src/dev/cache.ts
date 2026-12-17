@@ -5,6 +5,7 @@ import { isAnswerForQuestion, isAnswerShape, isVisionResponse } from "../answers
 import { hasVisionFeatures, validateVisionRequest } from "../assets.js";
 import { TypeSafeClientError } from "../client.js";
 import { canonicalJson, isPlainObject } from "../json.js";
+import { DEFAULT_MODEL } from "../model.js";
 import type { Fetch } from "../native.js";
 
 export type CacheMode = "read-write" | "read-only" | "refresh";
@@ -204,7 +205,7 @@ export function createCachingFetch(opts: CachingFetchOptions = {}): CachingFetch
 
     if (missIds.length === 0) {
       return jsonResponse({
-        model: firstReportedModel(hits) ?? model ?? "jev-latest",
+        model: firstReportedModel(hits) ?? model ?? DEFAULT_MODEL,
         answers: Object.fromEntries(ids.map((id) => [id, hits[id]!.answer])),
         usage: { input_tokens: 0, output_tokens: 0 },
       });
@@ -255,7 +256,7 @@ export function createCachingFetch(opts: CachingFetchOptions = {}): CachingFetch
       (result && typeof result.model === "string" ? result.model : undefined) ??
       firstReportedModel(hits) ??
       model ??
-      "jev-latest";
+      DEFAULT_MODEL;
     for (const id of Object.keys(validLiveAnswers)) {
       const hash = questionHash({ model, id, state, question: misses[id] });
       const entry: CachedEntry = {

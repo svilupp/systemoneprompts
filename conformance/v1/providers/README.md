@@ -27,7 +27,9 @@ same request. The Gemini check also exercises CLI cache statistics and clearing.
 Jev and Luna through the gateway. Provider-selection cases cover OpenRouter
 and positioned endpoint diagnostics.
 
-`cascade.json` defines shared cases for ordered provider plans. Run
+`cascade.json` defines shared cases for ordered provider plans: the preferred
+root `[cascade]` `models` form, the legacy `[provider]` `cascade` form, entry
+aliases, conflicts and positioned diagnostics. Run
 `make check-cascades` to exercise the Node, Bun and Python CLIs against local
 HTTP servers. It checks timeouts before and after headers, early HTTP errors,
 credential isolation, per-attempt logs and eval results without live API keys.

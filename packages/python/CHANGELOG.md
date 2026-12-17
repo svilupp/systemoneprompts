@@ -1,5 +1,48 @@
 # Changelog
 
+## 0.5.0 - 2026-12-17
+
+### Added
+
+- Ordered model fallback with a root `[cascade]` table. Each `models` entry
+  names a `provider` and an optional exact `model`. Generated modules export
+  the plan as `provider_plan`.
+- `CascadeClient` runs a generated plan inside
+  `async with CascadeClient(provider_plan) as client:`. It also accepts a
+  `CascadeModels` dict such as
+  `{"timeout_ms": 1000, "models": [{"provider": "typesafe", "model": "jev-1.16.0"}]}`.
+  The first valid response wins. Timeouts, network failures and HTTP 408, 429
+  and 5xx move to the next entry. Other errors stop the call.
+  Cancelling the task stops the call.
+- TOML and client `timeout_ms` bound each attempt. The default is 10000 ms.
+  Failed attempts log a redacted `cascade.attempt_failed` event on the
+  `systemoneprompts.cascade` logger. Results and `CascadeError` expose
+  `call_id` and ordered `attempts`.
+
+### Changed
+
+- Unpinned native TypeSafe calls request `jev-1.16.0` instead of `jev-latest`.
+  `TYPESAFE_DEFAULT_MODEL` still changes this default, and the CLI also reads
+  `TYPESAFE_MODEL`. Both apply to unpinned `typesafe` cascade entries. Pin
+  `jev-latest` to keep following the alias.
+- Root TOML `model` and `--model` apply to single-provider calls only. A
+  cascade rejects them. Pin `model` on each cascade entry instead.
+- The root `cascade` key is reserved. Scalar `cascade` metadata is now an
+  error. A root `[cascade]` cannot be combined with root `provider`, `model` or
+  `base_url`, or with CLI `--provider`, `--model` or `--base-url`.
+- Cascades accept text and JSON state. Assets, Box questions and the
+  development cache are not supported.
+
+### Compatibility
+
+- Existing `[provider]` tables with a `cascade` list keep working. Both lists
+  accept the same entries. Without `provider`, `name` selects the provider.
+  With `provider`, `name` supplies the model ID. Using all three keys is an
+  error.
+- `CascadePlan` and generated `provider_plan` keep their shape.
+- Upgrade every reader before adopting `[cascade]`. Version 0.4.0 ignores the
+  table with a warning and calls the default provider.
+
 ## 0.4.0 - 2026-12-16
 
 ### Added

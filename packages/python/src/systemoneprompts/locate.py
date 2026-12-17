@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
+from typing import Literal
 
 from .diagnostics import SourceLocation
 
@@ -26,6 +27,8 @@ class SourceIndex:
     table_paths: dict[str, SourceLocation] = field(default_factory=dict)
     key_paths: dict[str, SourceLocation] = field(default_factory=dict)
     array_table_paths: dict[str, list[SourceLocation]] = field(default_factory=dict)
+    # Root table holding the model route, set by the parser: `[provider]` or `[cascade]`.
+    route_root: Literal["provider", "cascade"] | None = None
 
 
 EMPTY_INDEX = SourceIndex()
@@ -85,22 +88,26 @@ def index_source(text: str, filename: str | None = None) -> SourceIndex:
                 path = [*current_table_path, *segments]
                 location = SourceLocation(filename, index + 1, len(dotted.group(1)) + 1)
                 key_paths[path_key(path)] = location
-                if path[0] == "provider":
-                    key_paths.setdefault(path_key(["provider"]), location)
+                if path[0] in ("provider", "cascade"):
+                    key_paths.setdefault(path_key([path[0]]), location)
 
     return SourceIndex(filename, tables, keys, table_paths, key_paths, array_table_paths)
 
 
-def locate_provider(
+def locate_route(
     index: SourceIndex, key: str | None = None, position: int | None = None,
 ) -> SourceLocation:
-    """Locate the owning route key or the individual entry header."""
-    path = path_key(["provider", key or "cascade"])
+    """Locate a route key (default: its model list) or an individual entry header.
+
+    Uses whichever root table holds the route.
+    """
+    root = index.route_root or "provider"
+    path = path_key([root, key or ("models" if root == "cascade" else "cascade")])
     entries = index.array_table_paths.get(path, [])
     if position is not None and position <= len(entries):
         return entries[position - 1]
     return index.key_paths.get(path) or index.table_paths.get(path) or locate(
-        index, table="provider", key="provider"
+        index, table=root, key=root
     )
 
 

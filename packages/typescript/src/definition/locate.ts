@@ -8,6 +8,8 @@ export interface SourceIndex {
   tablePaths?: Map<string, SourceLocation>;
   keyPaths?: Map<string, SourceLocation>;
   arrayTablePaths?: Map<string, SourceLocation[]>;
+  /** Root table holding the model route, set by the parser: `[provider]` or `[cascade]`. */
+  routeRoot?: "provider" | "cascade";
 }
 
 // Capture the optional second bracket separately so `[[table]]` keeps `table`.
@@ -79,8 +81,9 @@ export function indexSource(text: string, filename?: string): SourceIndex {
         const path = [...currentTablePath, ...segments];
         const loc = { filename, line: i + 1, column: dotted![1]!.length + 1 };
         keyPaths.set(pathKey(path), loc);
-        if (path[0] === "provider" && !keyPaths.has(pathKey(["provider"])))
-          keyPaths.set(pathKey(["provider"]), loc);
+        const root = path[0]!;
+        if ((root === "provider" || root === "cascade") && !keyPaths.has(pathKey([root])))
+          keyPaths.set(pathKey([root]), loc);
       }
     }
   }
@@ -88,18 +91,18 @@ export function indexSource(text: string, filename?: string): SourceIndex {
   return { filename, tables, keys, tablePaths, keyPaths, arrayTablePaths };
 }
 
-/** Locate the owning route key or, for an array of tables, the individual entry header. */
-export function locateProvider(
-  index: SourceIndex,
-  key?: string,
-  position?: number,
-): SourceLocation {
-  const path = pathKey(["provider", key ?? "cascade"]);
+/**
+ * Locate a route key (default: its model list) or, for an array of tables, the
+ * individual entry header, in whichever root table holds the route.
+ */
+export function locateRoute(index: SourceIndex, key?: string, position?: number): SourceLocation {
+  const root = index.routeRoot ?? "provider";
+  const path = pathKey([root, key ?? (root === "cascade" ? "models" : "cascade")]);
   return (
     (position === undefined ? undefined : index.arrayTablePaths?.get(path)?.[position - 1]) ??
     index.keyPaths?.get(path) ??
     index.tablePaths?.get(path) ??
-    locate(index, { table: "provider", key: "provider" })
+    locate(index, { table: root, key: root })
   );
 }
 

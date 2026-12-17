@@ -144,12 +144,17 @@ async function smokeInstalled(label, consumer) {
   run("node", [cli, "generate", cascade, "--out", generated], consumer.cwd);
   await writeFile(
     join(generated, "cascade-smoke.ts"),
-    `import { CascadeClient } from "systemoneprompts";
+    `import { CascadeClient, type CascadeModels } from "systemoneprompts";
 import { providerPlan, questions, evaluateFactors } from "./ticket.generated.js";
 
-if (providerPlan.timeoutMs !== 1000 || providerPlan.cascade.length !== 3) {
+if (providerPlan.timeoutMs !== 1000 || providerPlan.cascade.length !== 3 || providerPlan.cascade[0].model !== "jev-1.16.0" || providerPlan.cascade[1].name !== "openrouter") {
   throw new Error("Generated cascade changed");
 }
+export const literal: CascadeModels = {
+  timeoutMs: 1000,
+  models: [{ provider: "typesafe", model: "jev-1.16.0" }, { provider: "openai" }],
+};
+export const fromLiteral = () => new CascadeClient(literal);
 export async function decide(client = new CascadeClient(providerPlan)) {
   const result = await client.systemOne({ state: { ticket: { message: "help" } }, questions });
   return evaluateFactors(result.answers).escalate;

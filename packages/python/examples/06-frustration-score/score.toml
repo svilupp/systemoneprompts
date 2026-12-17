@@ -1,6 +1,5 @@
 title = "Frustration score"
 version = "0.1.0"
-model = "jev-latest"
 
 [requires]
 "ticket.message" = "string"

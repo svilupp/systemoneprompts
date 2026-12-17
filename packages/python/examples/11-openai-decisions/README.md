@@ -12,7 +12,7 @@ The seven-case labeled sample covers three answer types, missing facts,
 contradictory evidence, path references, and instruction-like content. Omitted labels
 mean the evidence does not establish an expected answer. Its probabilities are observations,
 not calibrated production thresholds. To compare TypeSafe, pass
-`--provider typesafe --model jev-latest` and set `TYPESAFE_API_KEY`.
+`--provider typesafe --model jev-1.16.0` and set `TYPESAFE_API_KEY`.
 
 Run it twice to observe cache hits with zero usage. Inspect the same scope with
 `systemoneprompts cache stats --provider openai`.

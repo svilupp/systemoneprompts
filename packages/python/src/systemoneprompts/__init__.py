@@ -13,7 +13,7 @@ from .answers import (
 )
 from .assets import load_definition_assets, prepare_assets, validate_assets
 from .cascade import CascadeAttempt, CascadeClient, CascadeError, CascadeErrorReason, CascadeResult
-from .cascade_plan import CascadeEntry, CascadePlan, CascadeProvider
+from .cascade_plan import CascadeEntry, CascadeModel, CascadeModels, CascadePlan, CascadeProvider
 from .client import BoxAnswer, BoxCoordinates
 from .cloudflare_decisions import CloudflareDecisionsClient, CloudflareDecisionsError
 from .definition import Definition, check_definition, load_definition, parse_definition
@@ -34,6 +34,8 @@ __all__ = [
     "CascadeEntry",
     "CascadeError",
     "CascadeErrorReason",
+    "CascadeModel",
+    "CascadeModels",
     "CascadePlan",
     "CascadeProvider",
     "CascadeResult",

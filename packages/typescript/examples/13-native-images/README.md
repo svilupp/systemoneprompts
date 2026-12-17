@@ -15,8 +15,8 @@ always returns edges, including when a target is absent.
 
 These synthetic 320 × 320 images exercise the integration. They do not establish
 model quality. Use representative held-out photographs to tune thresholds.
-Images need the explicit experimental flag; Box needs `jev-1.14.0` or
-`jev-preview`. `jev-latest` still selects 1.13 as of 2026-10-16.
+Images need the explicit experimental flag. This example pins `jev-1.14.0`
+for Box so it runs independently of the native default.
 
 Deploy the generated module and its companion `.assets` directory together.
 Load assets explicitly with generated `loadAssets` (TypeScript) or `load_assets`

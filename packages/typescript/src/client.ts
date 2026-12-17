@@ -15,7 +15,7 @@ import { openRouterBaseURL } from "./openrouter.js";
 export const DEFAULT_BASE_URL = "https://api.typesafe.ai";
 export const DEFAULT_TIMEOUT_MS = 10_000;
 const SYSTEM_ONE_PATH = "/v1/systemone";
-const CLIENT_VERSION = "0.4.0";
+const CLIENT_VERSION = "0.5.0";
 const DEFAULT_MAX_RETRIES = 2;
 function isRetryStatus(status: number): boolean {
   return status === 408 || status === 429 || (status >= 500 && status < 600);
@@ -89,7 +89,7 @@ export interface TypeSafeClientOptions {
    */
   cloudflareAccountId?: string;
   [cascadeNative]?: true;
-  /** Falls back to `TYPESAFE_DEFAULT_MODEL`, then `jev-latest`. */
+  /** Falls back to `TYPESAFE_DEFAULT_MODEL`, then `jev-1.16.0`. */
   defaultModel?: string;
   /** Inject fetch for tests, cache, or a wrapper with its own timeouts. */
   fetch?: Fetch;
