@@ -14,9 +14,9 @@ import {
 import { fixture } from "./helpers.ts";
 
 describe("resolveModel", () => {
-  test("defaults to jev-latest", () => {
-    expect(resolveModel()).toBe("jev-latest");
-    expect(DEFAULT_MODEL).toBe("jev-latest");
+  test("defaults to the pinned native Jev version", () => {
+    expect(resolveModel()).toBe("jev-1.16.0");
+    expect(DEFAULT_MODEL).toBe("jev-1.16.0");
   });
 
   test("later non-empty candidates win", () => {

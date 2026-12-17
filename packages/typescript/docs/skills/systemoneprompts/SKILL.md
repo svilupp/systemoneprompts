@@ -116,8 +116,19 @@ answers. The TypeScript CLI has no `run --answers` option.
 
 ## Select a provider
 
-For ordered fallback, put `timeout_ms = 1000` and
-`cascade = [{name = "openai"}, {name = "gemini"}]` inside `[provider]`.
+For ordered fallback, list models under `[provider]` in priority order.
+Each `name` selects a provider. Repeat it to try another model on the same
+service. Without a `model` pin, that provider's default applies.
+
+```toml
+[provider]
+timeout_ms = 1000
+cascade = [
+  { model = "jev-1.16.0", name = "typesafe" },
+  { model = "jev-1.14.0", name = "typesafe" },
+]
+```
+
 Use only providers authorized to see the whole input and configure every key.
 Each entry gets one attempt. A timeout, network failure or HTTP 408, 429 or
 5xx can trigger the next. Inspect stderr and `attempts` even on success.
@@ -133,7 +144,7 @@ state and model. Generated modules do not construct a client.
 
 | Provider | TypeScript client | Default model | Credentials |
 | --- | --- | --- | --- |
-| `typesafe` | `TypeSafeClient` | `jev-latest` | `TYPESAFE_API_KEY` |
+| `typesafe` | `TypeSafeClient` | `jev-1.16.0` | `TYPESAFE_API_KEY` |
 | `openrouter` | `TypeSafeClient({ provider: "openrouter" })` | `~typesafe/jev-latest` | `OPENROUTER_API_KEY` |
 | `cloudflare` | `CloudflareDecisionsClient` | `clef` | `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` |
 | `gemini` | `GeminiDecisionsClient` | `gemini-decision-2` | `GEMINI_API_KEY`, then `GOOGLE_API_KEY` |

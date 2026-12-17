@@ -212,7 +212,8 @@ def main() -> int:
                     "from systemoneprompts import CascadeClient, CascadeError, CascadePlan\n"
                     "from ticket_generated import provider_plan, questions, evaluate_factors\n"
                     "assert provider_plan['timeout_ms'] == 1000\n"
-                    "assert [e['name'] for e in provider_plan['cascade']] == ['openai', 'gemini', 'cloudflare']\n"
+                    "assert [e['name'] for e in provider_plan['cascade']] == ['typesafe', 'typesafe', 'openai']\n"
+                    "assert provider_plan['cascade'][0]['model'] == 'jev-1.16.0'\n"
                     "assert questions['urgent']['type'] == 'noul'\n"
                     "assert evaluate_factors({'urgent': {'type': 'noul', 'noul': 0.9}})['escalate']\n"
                 )],

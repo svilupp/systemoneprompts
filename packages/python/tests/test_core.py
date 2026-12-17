@@ -109,7 +109,7 @@ def test_repeated_json_containers_are_valid_but_cycles_are_not() -> None:
 def test_model_precedence_ignores_blank_values() -> None:
     assert resolve_model("env-model", "definition-model", "call-model") == "call-model"
     assert resolve_model("env-model", "definition-model", " ") == "definition-model"
-    assert resolve_model(" ", None, None) == "jev-latest"
+    assert resolve_model(" ", None, None) == "jev-1.16.0"
 
 
 def test_null_is_not_missing_for_required_string() -> None:

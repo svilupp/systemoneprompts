@@ -1,7 +1,7 @@
 title = "Nested state paths"
 version = "0.1.0"
 description = "Index paths in [requires] and backtick lint"
-model = "jev-latest"
+model = "jev-1.16.0"
 
 [requires]
 "support.tickets[0].message" = "string"

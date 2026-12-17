@@ -89,7 +89,7 @@ export interface TypeSafeClientOptions {
    */
   cloudflareAccountId?: string;
   [cascadeNative]?: true;
-  /** Falls back to `TYPESAFE_DEFAULT_MODEL`, then `jev-latest`. */
+  /** Falls back to `TYPESAFE_DEFAULT_MODEL`, then `jev-1.16.0`. */
   defaultModel?: string;
   /** Inject fetch for tests, cache, or a wrapper with its own timeouts. */
   fetch?: Fetch;

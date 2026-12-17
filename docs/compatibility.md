@@ -13,6 +13,14 @@ The `conformance/v1` corpus is the executable compatibility boundary.
 - Deterministic checks must not contact TypeSafe. Live adapters are separate,
   opt-in commands and may be skipped when credentials are absent.
 
+## Native TypeSafe default (2026-12-17)
+
+Unpinned native calls and TypeSafe cascade entries now request `jev-1.16.0`.
+Previously they requested the moving alias `jev-latest`. To keep following
+that alias, set the model explicitly. Environment overrides still apply.
+Cache keys include the requested model, so the new default starts with a
+cold cache. OpenRouter and the legacy Cloudflare route keep their own IDs.
+
 ## TypeSafe / JEV HTTP client (2026-09-20)
 
 Live commands use a native HTTP client. TypeScript uses global `fetch`.

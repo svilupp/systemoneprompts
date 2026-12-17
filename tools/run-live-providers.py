@@ -78,8 +78,8 @@ def main() -> int:
     )
     account = env.get("CLOUDFLARE_ACCOUNT_ID", "missing")
     models = [
+        ("typesafe", "jev-1.16.0", "TYPESAFE_API_KEY", "https://api.typesafe.ai"),
         ("typesafe", "jev-latest", "TYPESAFE_API_KEY", "https://api.typesafe.ai"),
-        ("typesafe", "jev-1.13.0", "TYPESAFE_API_KEY", "https://api.typesafe.ai"),
         ("openai", "gpt-6-luna", "OPENAI_API_KEY", "https://api.openai.com/v1"),
         ("gemini", "gemini-decision-2", gemini_key, "https://generativelanguage.googleapis.com/v1beta"),
         (
@@ -113,6 +113,9 @@ def main() -> int:
         ("cloudflare-jev", "jev-latest", "CLOUDFLARE_API_TOKEN", None),
     ]
     if args.model:
+        # Keep the previous pin selectable without adding paid calls to the default matrix.
+        if "jev-1.13.0" in args.model:
+            models.append(("typesafe", "jev-1.13.0", "TYPESAFE_API_KEY", "https://api.typesafe.ai"))
         available = {m for p, m, _, _ in models if not args.provider or p == args.provider}
         if args.variation and "vision" in args.variation and args.provider in (None, "typesafe"):
             available.add("jev-1.14.0")

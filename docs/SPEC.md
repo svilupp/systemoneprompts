@@ -17,7 +17,7 @@ The optional table form orders multiple calls as a [model cascade](#model-cascad
 
 - `typesafe`: `TypeSafeClient`, native TypeSafe API, `TYPESAFE_API_KEY`.
   The base URL is `https://api.typesafe.ai` (`TYPESAFE_BASE_URL` overrides it).
-  The default model is `jev-latest`; `TYPESAFE_DEFAULT_MODEL` can override it.
+  The default model is `jev-1.16.0`. Override it with `TYPESAFE_DEFAULT_MODEL`.
   The CLI also accepts `TYPESAFE_MODEL`, ahead of `TYPESAFE_DEFAULT_MODEL`.
 - `openai`: `OpenAIDecisionsClient`, direct OpenAI Decisions API,
   `OPENAI_API_KEY`, default model `gpt-6-luna`.
@@ -46,15 +46,17 @@ string-only Score levels and cannot be combined with a custom TypeSafe base URL.
 ## Model cascades
 
 Use a `[provider]` table in place of a scalar provider to try one or more
-models in order. The same sequence applies to the entire set of questions.
+models in order. Each `model` is a model ID on the provider selected by
+`name`. A model ID alone does not identify an endpoint or credentials.
+The same sequence applies to the entire set of questions.
 
 ```toml
 [provider]
 timeout_ms = 1000
 cascade = [
-  { name = "openai", model = "gpt-6-luna" },
-  { name = "gemini", model = "gemini-decision-2" },
-  { name = "cloudflare", model = "clef-2" },
+  { model = "jev-1.16.0", name = "typesafe" },
+  { model = "jev-1.14.0", name = "typesafe" },
+  { model = "gpt-6-luna", name = "openai" },
 ]
 ```
 

@@ -24,7 +24,7 @@ the client directly.
 
 | Host | Auth | How to select | Model to send |
 | --- | --- | --- | --- |
-| Native TypeSafe (`https://api.typesafe.ai`) | `TYPESAFE_API_KEY` | default | `jev-1.13.0` / `jev-latest` |
+| Native TypeSafe (`https://api.typesafe.ai`) | `TYPESAFE_API_KEY` | default | `jev-1.16.0` by default |
 | OpenRouter Decisions | `OPENROUTER_API_KEY` | TOML `provider = "openrouter"` or CLI `--provider openrouter` | `~typesafe/jev-latest` / `openai/gpt-6-luna-decisions` |
 | OpenAI Decisions (`https://api.openai.com/v1/decisions`) | `OPENAI_API_KEY` | TOML `provider = "openai"` or CLI `--provider openai` | `gpt-6-luna` |
 | [Gemini Decisions](https://aistudio.google.com/docs/decisions-api) | `GEMINI_API_KEY` or `GOOGLE_API_KEY` | TOML `provider = "gemini"` or CLI `--provider gemini` | `gemini-decision-2` |
@@ -34,8 +34,9 @@ the client directly.
 OpenRouter Decisions uses `https://openrouter.ai/api/alpha/decisions`. Set
 `OPENROUTER_API_KEY` and select `provider = "openrouter"`; use `OPENROUTER_BASE_URL`,
 TOML `base_url`, or CLI `--base-url` to override its base. The older TypeSafe
-base-URL swap remains available. In TypeSafe mode, `CLOUDFLARE_ACCOUNT_ID`
-selects legacy Cloudflare Jev; unset it for native TypeSafe. Legacy
+base-URL swap remains available. For a single TypeSafe provider,
+`CLOUDFLARE_ACCOUNT_ID` selects legacy Cloudflare Jev. Unset it for native
+TypeSafe. A `typesafe` cascade entry always uses native TypeSafe. Legacy
 `TypeSafeClient` Cloudflare/Jev mode rewrites
 `{ state, questions, model }` to
 `POST https://api.cloudflare.com/client/v4/accounts/{id}/ai/run` with
@@ -47,20 +48,24 @@ and [Python](packages/python/README.md#providers) READMEs.
 
 ### Model cascades
 
-For automatic fallback, use a `[provider]` table in your definition.
-Configure credentials for all listed providers. Each can receive the full input.
+List models in the order you want to try them. Each entry's `model` is the
+model ID and `name` selects the provider, endpoint and credentials. Repeat
+a provider to try another model on the same service. Configure credentials
+for every listed provider. Each can receive the full input.
 
 ```toml
 [provider]
 timeout_ms = 1000
 cascade = [
-  { name = "openai", model = "gpt-6-luna" },
-  { name = "gemini", model = "gemini-decision-2" },
-  { name = "cloudflare", model = "clef-2" },
+  { model = "jev-1.16.0", name = "typesafe" },
+  { model = "jev-1.14.0", name = "typesafe" },
+  { model = "gpt-6-luna", name = "openai" },
 ]
 ```
 
-In this example, each model gets one attempt of up to **one second**.
+This tries Jev 1.16, then Jev 1.14, then the specified OpenAI model.
+Omit `model` to use that provider's default. A bare model string cannot
+select a provider. Each model gets one attempt of up to **one second**.
 A 503 after 80 ms starts the next call immediately. Three slow models use
 at most three seconds of waiting, plus local overhead. A one-entry list
 gives a single model the same timeout control. If you omit `timeout_ms`,
@@ -94,8 +99,8 @@ definitions, examples, and generated modules.
 ### Native TypeSafe images
 
 Native TypeSafe supports experimental PNG/JPEG assets and Jev 1.14 `box`
-questions. Pin `jev-1.14.0` for Box and pass `--experimental-images`; `jev-latest`
-still selects 1.13 as of 2026-10-16. Declare static files and runtime slots in
+questions. Pin `jev-1.14.0` for Box and pass `--experimental-images`.
+Declare static files and runtime slots in
 `[assets]`, and reference them as `<asset:id>` in question strings or state.
 Generated modules ship static images in a companion `.assets` directory.
 See the [image and Box guide](docs/vision.md) and example 13 in either package.

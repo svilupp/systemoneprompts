@@ -5,9 +5,9 @@ from systemoneprompts import check_definition, parse_definition
 from systemoneprompts.model import DEFAULT_MODEL, read_env_model, resolve_model
 
 
-def test_defaults_to_jev_latest() -> None:
-    assert resolve_model() == "jev-latest"
-    assert DEFAULT_MODEL == "jev-latest"
+def test_defaults_to_pinned_native_jev() -> None:
+    assert resolve_model() == "jev-1.16.0"
+    assert DEFAULT_MODEL == "jev-1.16.0"
 
 
 def test_later_non_empty_candidates_win() -> None:

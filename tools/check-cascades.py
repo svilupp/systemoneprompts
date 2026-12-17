@@ -21,7 +21,7 @@ DEFINITION = """
 [provider]
 timeout_ms = 1000
 cascade = [
-  { name = "typesafe", model = "first" },
+  { name = "typesafe" },
   { name = "openrouter", model = "second" },
   { name = "typesafe", model = "third" },
 ]
@@ -37,7 +37,7 @@ instructions = "Is `message` urgent?"
 escalate = { ref = "urgent", noul = { gte = 0.8 } }
 """
 ROUTES = [
-    ("/v1/systemone", "Bearer native-secret", "first"),
+    ("/v1/systemone", "Bearer native-secret", "jev-1.16.0"),
     ("/alpha/decisions", "Bearer router-secret", "second"),
     ("/v1/systemone", "Bearer native-secret", "third"),
 ]
@@ -114,7 +114,6 @@ def exercise(server, cwd, label, command):
         "TYPESAFE_API_KEY": "native-secret",
         "OPENROUTER_BASE_URL": url + "/alpha",
         "OPENROUTER_API_KEY": "router-secret",
-        "CLOUDFLARE_ACCOUNT_ID": "must-not-reroute-native",
     }
 
     def invoke(replies, *args, code=0, state='{"message":"state-secret"}'):
@@ -194,6 +193,11 @@ def exercise(server, cwd, label, command):
                 assert all(event[k] == v for k, v in row.items()), (event, row)
         return [round((call[0] - calls[0][0]) * 1000) for call in calls], elapsed
 
+    calls, errors, _, native = invoke(["ok"], "run", "native.toml", "--json")
+    assert calls[0][1:] == ROUTES[0] and not errors
+    assert native["model"] == "resolved-jev-1.16.0"
+
+    env["CLOUDFLARE_ACCOUNT_ID"] = "must-not-reroute-native"
     # Extra wire fields must never impersonate client-generated history.
     calls, errors, _, scalar = invoke(["ok"], "run", "scalar.toml", "--json")
     assert calls[0][1:] == ROUTES[1] and not errors
@@ -249,9 +253,10 @@ def main():
             with tempfile.TemporaryDirectory(prefix="cascade-") as tmp:
                 cwd = Path(tmp)
                 (cwd / "ticket.toml").write_text(DEFINITION)
+                questions = DEFINITION[DEFINITION.index("[requires]") :]
+                (cwd / "native.toml").write_text(questions)
                 (cwd / "scalar.toml").write_text(
-                    'provider = "openrouter"\nmodel = "second"\n'
-                    + DEFINITION[DEFINITION.index("[requires]") :]
+                    'provider = "openrouter"\nmodel = "second"\n' + questions
                 )
                 for label, command in CLI.items():
                     exercise(server, cwd, label, command)

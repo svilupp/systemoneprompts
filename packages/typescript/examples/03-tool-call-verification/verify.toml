@@ -1,6 +1,5 @@
 title = "Tool-call verification"
 version = "0.1.0"
-model = "jev-latest"
 
 [requires]
 "trace.tool" = "string"

@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 
-DEFAULT_MODEL = "jev-latest"
+DEFAULT_MODEL = "jev-1.16.0"
 
 
 def read_env_model(env: Mapping[str, str | None] | None = None) -> str | None:

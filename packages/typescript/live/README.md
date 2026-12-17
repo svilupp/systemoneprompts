@@ -5,7 +5,7 @@ Set the credentials for each provider you want to exercise:
 
 | Provider | Credentials | Models checked |
 | --- | --- | --- |
-| Native TypeSafe | `TYPESAFE_API_KEY` | `jev-latest`, `jev-1.13.0` |
+| Native TypeSafe | `TYPESAFE_API_KEY` | `jev-1.16.0`, `jev-latest` |
 | Gemini Decisions | `GEMINI_API_KEY` or `GOOGLE_API_KEY` | `gemini-decision-2` |
 | Direct OpenAI | `OPENAI_API_KEY` | `gpt-6-luna` |
 | OpenRouter | `OPENROUTER_API_KEY` | `~typesafe/jev-latest`, `typesafe/jev-1.13`, `openai/gpt-6-luna-decisions` |

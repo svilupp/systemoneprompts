@@ -3,9 +3,9 @@ title = "Urgent ticket with model fallback"
 [provider]
 timeout_ms = 1000
 cascade = [
-  { name = "openai", model = "gpt-6-luna" },
-  { name = "gemini", model = "gemini-decision-2" },
-  { name = "cloudflare", model = "clef-2" },
+  { model = "jev-1.16.0", name = "typesafe" },
+  { model = "jev-1.14.0", name = "typesafe" },
+  { model = "gpt-6-luna", name = "openai" },
 ]
 
 [requires]

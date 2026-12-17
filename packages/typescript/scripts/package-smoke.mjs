@@ -147,7 +147,7 @@ async function smokeInstalled(label, consumer) {
     `import { CascadeClient } from "systemoneprompts";
 import { providerPlan, questions, evaluateFactors } from "./ticket.generated.js";
 
-if (providerPlan.timeoutMs !== 1000 || providerPlan.cascade.length !== 3) {
+if (providerPlan.timeoutMs !== 1000 || providerPlan.cascade.length !== 3 || providerPlan.cascade[0].model !== "jev-1.16.0") {
   throw new Error("Generated cascade changed");
 }
 export async function decide(client = new CascadeClient(providerPlan)) {

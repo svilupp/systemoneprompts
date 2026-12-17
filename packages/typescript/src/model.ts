@@ -1,5 +1,5 @@
 /** TypeSafe default when neither the TOML nor the call pins a model. */
-export const DEFAULT_MODEL = "jev-latest";
+export const DEFAULT_MODEL = "jev-1.16.0";
 
 /**
  * Resolve the model for a live call.
