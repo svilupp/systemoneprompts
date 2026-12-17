@@ -273,7 +273,7 @@ def _observe_stream(stream: AsyncNetworkStream) -> None:
                 attempt.empty_eof = True
         return data
 
-    setattr(observed_read, "_cascade_observed", True)
+    observed_read._cascade_observed = True  # type: ignore[attr-defined]
     try:
         stream.read = observed_read  # type: ignore[method-assign]
     except (AttributeError, TypeError):
