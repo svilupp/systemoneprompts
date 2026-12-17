@@ -272,8 +272,14 @@ def _classify(error: Exception, response_started: bool = False) -> tuple[Failure
             return "timeout", None
         if isinstance(cause, httpx2.RemoteProtocolError):
             core = cause.__cause__
-            # HTTPcore raises pre-header EOF directly. Parser failures have a nested cause.
-            if not response_started and isinstance(core, CoreRemoteProtocolError) and core.__cause__ is None:
+            # HTTPcore raises pre-header EOF directly. A parser failure can survive as suppressed context.
+            if (
+                not response_started
+                and isinstance(core, CoreRemoteProtocolError)
+                and (cause.__context__ is None or cause.__context__ is core)
+                and core.__cause__ is None
+                and core.__context__ is None
+            ):
                 return "network", None
             return "response", None
         if isinstance(cause, (ConnectionError, httpx2.NetworkError)):

@@ -13,6 +13,7 @@ from uuid import UUID
 import httpx2
 import pytest
 from h11 import RemoteProtocolError as ParserError
+from httpcore2 import AsyncMockBackend
 from httpcore2 import RemoteProtocolError as CoreRemoteProtocolError
 
 import systemoneprompts.cascade as cascade_module
@@ -356,6 +357,7 @@ def test_cascade_network_and_timeout_causes_are_typed(monkeypatch, caplog, cause
 @pytest.mark.parametrize(("wire", "headers", "reason"), [
     ("direct", False, "network"),
     ("parser", False, "response"),
+    ("parser-context", False, "response"),
     ("parser", True, "response"),
     ("direct", True, "response"),
     ("ambiguous", False, "response"),
@@ -363,10 +365,13 @@ def test_cascade_network_and_timeout_causes_are_typed(monkeypatch, caplog, cause
 def test_cascade_requires_transport_evidence_for_protocol_failures(monkeypatch, caplog, wire, headers, reason):
     calls = []
     error = httpx2.RemoteProtocolError("wire-secret")
-    if wire in ("direct", "parser"):
+    if wire in ("direct", "parser", "parser-context"):
         core = CoreRemoteProtocolError("wire-secret")
         if wire == "parser":
             core.__cause__ = ParserError("wire-secret")
+        elif wire == "parser-context":
+            core.__context__ = ParserError("wire-secret")
+            core.__suppress_context__ = True
         error.__cause__ = core
 
     class FailedBody(httpx2.AsyncByteStream):
@@ -397,6 +402,46 @@ def test_cascade_requires_transport_evidence_for_protocol_failures(monkeypatch, 
     assert event["reason"] == reason and "status" not in event
     assert "wire-secret" not in caplog.text
     assert len(calls) == (2 if reason == "network" else 1)
+
+
+@pytest.mark.parametrize("wire", [
+    b"HTTP/1.1 XXX\r\n\r\n",
+    b"HTTP/1.1 403 Forbidden\r\nInvalid-Header\r\n\r\n",
+    b"",
+], ids=["malformed-status", "malformed-headers", "empty-eof"])
+def test_cascade_classifies_httpcore_header_failures(monkeypatch, caplog, wire):
+    original_client = httpx2.AsyncClient
+    connections = []
+    transports = []
+    body = json.dumps(NATIVE).encode()
+    success = b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(body) + body
+
+    class Backend(AsyncMockBackend):
+        async def connect_tcp(self, host, *args, **kwargs):
+            connections.append(host)
+            return await super().connect_tcp(host, *args, **kwargs)
+
+    def make_client(**kwargs):
+        transport = httpx2.AsyncHTTPTransport(trust_env=False)
+        transport._pool._network_backend = Backend([success] if transports else [wire])
+        transports.append(transport)
+        return original_client(transport=transport, trust_env=False, **kwargs)
+
+    monkeypatch.setattr(cascade_module.httpx2, "AsyncClient", make_client)
+
+    async def run():
+        async with CascadeClient(NATIVE_PLAN, environ=ENV) as client:
+            if wire:
+                with pytest.raises(CascadeError, match="terminal"):
+                    await client.system_one(**REQUEST)
+            else:
+                assert len((await client.system_one(**REQUEST))["attempts"]) == 2
+
+    asyncio.run(run())
+    [event] = events(caplog)
+    assert event["reason"] == ("response" if wire else "network")
+    assert "status" not in event
+    assert len(connections) == (1 if wire else 2)
 
 
 @pytest.mark.skipif(not hasattr(signal, "setitimer"), reason="requires interval timers")

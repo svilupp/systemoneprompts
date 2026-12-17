@@ -297,15 +297,18 @@ export class CascadeClient {
       (_key, index) => options.location?.(index ?? 1) ?? {},
     );
     if (!("cascade" in checked)) throw new SystemOnePromptsError(checked);
-    if (options.fetch && isCachingFetch(options.fetch))
+    const suppliedFetch = options.fetch;
+    const effectiveFetch = suppliedFetch ?? globalThis.fetch;
+    if (isCachingFetch(effectiveFetch))
       preflightError("cascade-unsupported", "cascade does not support the development cache");
-    if (options.fetch && isCloudflareFetch(options.fetch))
+    if (isCloudflareFetch(effectiveFetch))
       preflightError("cascade-unsupported", "cascade does not support the legacy Cloudflare fetch");
     if ("headers" in options && options.headers != null)
       preflightError("cascade-unsupported", "cascade does not support custom headers");
     this.#timeoutMs = checked.timeoutMs;
     this.#options = options;
-    this.#targets = checked.cascade.map((entry, i) => makeClient(entry, options, i + 1));
+    const clientOptions = { ...options, fetch: suppliedFetch ?? effectiveFetch.bind(globalThis) };
+    this.#targets = checked.cascade.map((entry, i) => makeClient(entry, clientOptions, i + 1));
   }
 
   /** Produce the snapshot and check every position without sending a request. */

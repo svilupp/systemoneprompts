@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runEval } from "../src/cli/eval.js";
+import { createCachingFetch } from "../src/dev/index.js";
 import * as factors from "../src/factors/evaluate.js";
 import {
   type CascadeAttempt,
@@ -322,12 +324,30 @@ test("preflight checks later credentials, endpoint and provider-specific limits 
   expect(log).not.toHaveBeenCalled();
 });
 
-test("cascade rejects the legacy Cloudflare transport before sending native credentials", () => {
+test("cascade rejects explicit and global transport wrappers before sending", () => {
   const inner = mock(async () => Response.json(native));
-  const fetch = createCloudflareFetch({ accountId: "test-account", fetch: inner });
-  expect(() => new CascadeClient({ cascade: [{ name: "typesafe" }] }, { fetch })).toThrow(
-    "cascade-unsupported: cascade does not support the legacy Cloudflare fetch",
-  );
+  const plan = { cascade: [{ name: "typesafe" }] } as const;
+  const globals: { fetch: Fetch } = globalThis;
+  const originalFetch = globals.fetch;
+  try {
+    for (const [fetch, message] of [
+      [
+        createCloudflareFetch({ accountId: "test-account", fetch: inner }),
+        "legacy Cloudflare fetch",
+      ],
+      [createCachingFetch({ fetch: inner, mode: "read-only" }), "development cache"],
+    ] as const) {
+      expect(() => new CascadeClient(plan, { fetch })).toThrow(
+        `cascade-unsupported: cascade does not support the ${message}`,
+      );
+      globals.fetch = fetch;
+      expect(() => new CascadeClient(plan)).toThrow(
+        `cascade-unsupported: cascade does not support the ${message}`,
+      );
+    }
+  } finally {
+    globals.fetch = originalFetch;
+  }
   expect(inner).not.toHaveBeenCalled();
 });
 
@@ -373,6 +393,7 @@ test("parser failures and sockets interrupted after headers are terminal respons
   const log = failureLogs();
   const scenarios = [
     [Object.assign(new Error("parser-secret"), { name: "HTTPParserError" }), false],
+    [Object.assign(new Error("parser-secret"), { code: "HPE_INVALID_HEADER_TOKEN" }), false],
     [Object.assign(new Error("parser-secret"), { code: "HPE_INVALID_CHUNK_SIZE" }), true],
     [Object.assign(new Error("parser-secret"), { code: "Malformed_HTTP_Response" }), false],
     [Object.assign(new Error("parser-secret"), { code: "InvalidHTTPResponse" }), true],
@@ -396,6 +417,43 @@ test("parser failures and sockets interrupted after headers are terminal respons
     expect(fetch).toHaveBeenCalledTimes(1);
   }
   expect(JSON.stringify(log.mock.calls)).not.toContain("-secret");
+});
+
+test("Bun fetch stops on malformed status and headers and advances on empty EOF", async () => {
+  const log = failureLogs();
+  for (const wire of [
+    "HTTP/1.1 XXX\r\n\r\n",
+    "HTTP/1.1 403 Forbidden\r\nInvalid-Header\r\n\r\n",
+    "",
+  ]) {
+    const server = createServer((socket) => socket.once("data", () => socket.end(wire)));
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    try {
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("No loopback address");
+      let calls = 0;
+      const fetch = mock<Fetch>(async (_url, init) =>
+        ++calls === 1
+          ? globalThis.fetch(`http://127.0.0.1:${address.port}/`, init)
+          : Response.json(native),
+      );
+      const client = new CascadeClient({ ...nativePlan, timeoutMs: 1000 }, { fetch });
+      if (wire) {
+        expect((await failure(client.systemOne(request))).reason).toBe("terminal");
+        expect(rows(log).at(-1)).toMatchObject({ reason: "response", will_advance: false });
+        expect(fetch).toHaveBeenCalledTimes(1);
+      } else {
+        expect((await client.systemOne(request)).attempts).toHaveLength(2);
+        expect(rows(log).at(-1)).toMatchObject({ reason: "network", will_advance: true });
+        expect(fetch).toHaveBeenCalledTimes(2);
+      }
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }
 });
 
 test("terminal response errors retain prior failures and redact report IDs", async () => {

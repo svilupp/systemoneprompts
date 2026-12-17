@@ -61,6 +61,10 @@ class Endpoint(BaseHTTPRequestHandler):
         if reply == "disconnect":
             self.close_connection = True
             return
+        if reply == "malformed-headers":
+            self.wfile.write(b"HTTP/1.1 403 Forbidden\r\nInvalid-Header\r\n\r\n")
+            self.close_connection = True
+            return
         if reply == "malformed":
             self.wfile.write(
                 b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
@@ -168,7 +172,7 @@ def exercise(server, cwd, label, command):
                 elapsed_ms = sum(row["elapsed_ms"] for row in errors[: i + 1])
                 stalls = sum(reply in ("silent", 200) for reply in replies[: i + 1])
                 assert elapsed_ms >= 900 * stalls and event["elapsed_ms"] <= 1500, event
-            elif replies[i] == "malformed":
+            elif replies[i] in ("malformed", "malformed-headers"):
                 assert event["reason"] in ("response", "unexpected"), event
             elif replies[i] == "disconnect":
                 assert event["reason"] == "network", event
@@ -196,6 +200,7 @@ def exercise(server, cwd, label, command):
     run("ok")
     run("disconnect", "ok")
     run("malformed", code=1)
+    run("malformed-headers", code=1)
     _, errors, _, _ = invoke(
         [], "run", "ticket.toml", "--json", code=1, state="secretStdin"
     )
