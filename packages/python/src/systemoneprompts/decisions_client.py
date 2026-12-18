@@ -13,13 +13,14 @@ from typing import Any
 import httpx2
 
 from .client import _is_retryable_connection, _retry_after_seconds
-from .decisions_codec import DecisionsError
-from .json_values import canonical_json
+from .decisions_codec import DecisionsError, _cascade_response_issue
+from .json_values import _reject_json_constant, canonical_json
 
 
 class DecisionsClient(ABC):
     error: type[DecisionsError]
     request_id_header: str
+    _check_cascade_response = False
 
     @staticmethod
     @abstractmethod
@@ -164,7 +165,10 @@ class DecisionsClient(ABC):
                     "x-request-id"
                 )
                 try:
-                    raw = response.json()
+                    raw = (
+                        response.json(parse_constant=_reject_json_constant)
+                        if self._check_cascade_response else response.json()
+                    )
                 except Exception:
                     raw = response.text
                 status = response.status_code
@@ -172,7 +176,12 @@ class DecisionsClient(ABC):
                     if isinstance(raw, dict) and raw.get("success") is False:
                         status = 400
                     else:
-                        return self._decode(raw, snapshot, ids, payload["model"], request_id)
+                        result = self._decode(raw, snapshot, ids, payload["model"], request_id)
+                        if self._check_cascade_response and _cascade_response_issue(raw, self.error.provider):
+                            raise self.error(
+                                "Invalid Decisions response", kind="response", body=raw, request_id=request_id,
+                            )
+                        return result
                 retry_after = _retry_after_seconds(response.headers)
                 if (
                     attempt >= self.max_retries

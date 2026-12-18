@@ -1,9 +1,10 @@
-"""Shared checks for providers using maps of typed decisions."""
+"""Shared checks for provider decisions."""
 
 from __future__ import annotations
 
 import math
-from typing import Any, Never
+from collections.abc import Iterable
+from typing import Any, Literal, Never
 from urllib.parse import urlsplit
 
 from .diagnostics import SystemOnePromptsError, diagnostic
@@ -37,6 +38,40 @@ class DecisionsError(SystemOnePromptsError):
     @classmethod
     def incompatible(cls, code: str, message: str) -> Never:
         raise cls(message, kind="compatibility", code=code)
+
+
+def _cascade_response_issue(
+    body: Any, provider: str,
+) -> Literal["refusal", "error", "missing"] | None:
+    """Inspect the parsed body while its envelope and answer markers are intact."""
+    if not isinstance(body, dict):
+        return None
+    feedback = body.get("prompt_feedback")
+    if provider == "gemini" and isinstance(feedback, dict) and feedback.get("block_reason"):
+        return "refusal"
+
+    result = body.get("result")
+    responses = (body, result) if provider == "cloudflare" and isinstance(result, dict) else (body,)
+    issue: Literal["error", "missing"] | None = None
+    for response in responses:
+        if response.get("error") is not None or response.get("success") is False:
+            issue = "error"
+        answers = response.get("answers")
+        entries: Iterable[Any]
+        if isinstance(answers, list):
+            entries = answers
+        elif isinstance(answers, dict):
+            entries = answers.values()
+        else:
+            continue
+        for answer in entries:
+            if not isinstance(answer, dict):
+                continue
+            if answer.get("type") == "refusal":
+                return "refusal"
+            if answer.get("missing") is True and issue is None:
+                issue = "missing"
+    return issue
 
 
 def checked_url(normalized: str, error: type[DecisionsError]) -> str:

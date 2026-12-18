@@ -1,6 +1,6 @@
 # systemoneprompts definition contract
 
-Package version: `0.5.0` for TypeScript and Python. Contract version: `v1`.
+Package version: `0.5.1` for TypeScript and Python. Contract version: `v1`.
 Package versions and author-owned TOML `version` metadata are independent of
 the contract version.
 
@@ -132,9 +132,19 @@ charges may continue.
 - Act on a non-2xx status when headers arrive, without waiting for the body.
   HTTP 408, 429 and 5xx, timeouts and identified network failures advance
   to the next entry if time remains. Other statuses stop the call.
-- A 2xx body must arrive and pass validation before the deadline. Refusals,
-  blocked, partial or malformed responses and unexpected errors stop the call.
-  Native TypeSafe and OpenRouter also require exact answer IDs and types,
+- Once the client receives 2xx headers, an empty, interrupted, partial or
+  malformed body advances to the next entry if time remains. This includes
+  invalid JSON, recognized body decoding failures, missing answers, answers
+  marked `missing: true` and failed response validation. Discard the entire
+  failed result and ask every question again. If the last entry fails this
+  way, the cascade is `exhausted`.
+- An explicit refusal or provider block stops the call even when other
+  answers are missing or malformed. Record `refusal` for a 2xx answer of
+  type `refusal` or Gemini `prompt_feedback.block_reason`. Explicit provider
+  error envelopes (a non-null `error` or `success: false`) stop the call
+  even alongside complete answers. Malformed HTTP headers and unexpected
+  errors also stop the call.
+- Native TypeSafe and OpenRouter require exact answer IDs and types,
   complete bounded distributions, original Score legends, a nonblank model
   and nonnegative integer token counts before normalization.
 - Return the first valid result, even with low confidence. Compute factors

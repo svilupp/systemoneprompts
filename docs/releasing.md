@@ -1,11 +1,11 @@
 # Releasing
 
 Prepare both package versions and changelogs before publishing. The current
-release candidate is 0.5.0. The packages publish independently.
+release candidate is 0.5.1. The packages publish independently.
 
 ```sh
-node packages/typescript/scripts/release-prepare.mjs --version 0.5.0
-python3 packages/python/scripts/release-prepare.py --version 0.5.0
+node packages/typescript/scripts/release-prepare.mjs --version 0.5.1
+python3 packages/python/scripts/release-prepare.py --version 0.5.1
 ```
 
 Keep TypeScript's `CLIENT_VERSION` and Python's source-checkout version fallback

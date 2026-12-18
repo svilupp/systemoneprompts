@@ -1,7 +1,11 @@
 import { hasVisionFeatures } from "./assets.js";
 import { attemptFetch, type SystemOneCallOptions } from "./client.js";
 import { isCachingFetch } from "./cloudflare.js";
-import type { DecisionsAdapter, DecisionsError } from "./decisions-codec.js";
+import {
+  cascadeResponseIssue,
+  type DecisionsAdapter,
+  type DecisionsError,
+} from "./decisions-codec.js";
 import type { Fetch, Questions, SystemOneRequest, SystemOneResult } from "./native.js";
 import type { SystemOneClient } from "./patterns/index.js";
 
@@ -169,7 +173,10 @@ export abstract class DecisionsClient implements SystemOneClient {
       );
     }
     try {
-      return this.#adapter.decode(raw, questions, ids, body.model);
+      const result = this.#adapter.decode(raw, questions, ids, body.model);
+      if (options[attemptFetch] && cascadeResponseIssue(raw, provider))
+        throw new Failure("Invalid Decisions response", { kind: "response" });
+      return result;
     } catch (error) {
       if (error instanceof Failure)
         throw new Failure(error.message, {

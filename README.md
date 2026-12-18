@@ -74,11 +74,15 @@ at most three seconds of waiting, plus local overhead. A one-entry list
 gives a single model the same timeout control. If you omit `timeout_ms`,
 each attempt gets 10 seconds.
 
-The first valid response wins, even at low confidence. Timeouts, network
-failures and HTTP 408, 429 or 5xx trigger fallback. Other errors, including
-refusals, stop the call. Every failed attempt emits an ERROR event to stderr,
-even on recovery. `run --json` includes the ordered `attempts` and the winner's
-usage. A timed-out provider may still charge for its work.
+The first complete, valid response wins, even at low confidence. Timeouts,
+network failures and HTTP 408, 429 or 5xx trigger fallback. Starting in
+0.5.1, an empty, incomplete or malformed 2xx response also triggers fallback.
+Each attempt asks every question again. The client discards partial answers.
+Explicit refusals and provider blocks stop the call.
+
+Every failed attempt emits an ERROR event to stderr, even on recovery.
+`run --json` includes the ordered `attempts` and the winner's usage.
+A provider may still charge for a failed attempt.
 
 Try [example 14](packages/typescript/examples/14-model-cascade/ticket.toml)
 in either package with `systemoneprompts run examples/14-model-cascade/ticket.toml --state examples/14-model-cascade/state.json --json`.

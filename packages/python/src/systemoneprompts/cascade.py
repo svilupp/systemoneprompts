@@ -34,7 +34,7 @@ from .client import DEFAULT_BASE_URL, TypeSafeClient, TypeSafeClientError
 from .cloudflare_decisions import CloudflareDecisionsClient
 from .cloudflare_decisions_codec import _model as clef_model
 from .cloudflare_decisions_codec import _normalize_base_url as clef_base_url
-from .decisions_codec import DecisionsError, validate_result
+from .decisions_codec import DecisionsError, _cascade_response_issue, validate_result
 from .diagnostics import Diagnostic, SourceLocation, SystemOnePromptsError, diagnostic
 from .gemini_decisions import GEMINI_MODEL, GeminiDecisionsClient, gemini_base_url
 from .json_values import is_json_value, js_json_dumps
@@ -114,6 +114,11 @@ class _NativeClient(TypeSafeClient):
     def _finalize(self, raw: Any, payload: Mapping[str, Any] | None = None) -> dict[str, Any]:
         # Validate the wire values before the scalar client's coercive Pydantic parsing.
         assert payload is not None
+        if _cascade_response_issue(raw, self.provider):
+            raise _NativeResponseError(
+                "Invalid Decisions response", kind="response", body=raw,
+                request_id=_active_attempt.get().native_request_id,
+            )
         return validate_result(raw, payload["questions"], _NativeResponseError)
 
 
@@ -131,9 +136,11 @@ class _Attempt:
     header: asyncio.Future[_WireStatus]
     caller: asyncio.Task[Any]
     initial_cancellations: int
-    response_started: bool = False
+    received_2xx: bool = False
     reading_headers: bool = False
+    header_bytes_seen: bool = False
     empty_eof: bool = False
+    native_request_id: str | None = None
 
     def check_cancellation(self) -> None:
         if self.caller.cancelling() > self.initial_cancellations:
@@ -274,7 +281,7 @@ def _observe_stream(stream: AsyncNetworkStream) -> None:
         attempt = _active_attempt.get(None)
         if attempt is not None and attempt.reading_headers:
             if data:
-                attempt.response_started = True
+                attempt.header_bytes_seen = True
             else:
                 attempt.empty_eof = True
         return data
@@ -289,52 +296,62 @@ def _observe_stream(stream: AsyncNetworkStream) -> None:
 
 async def _response_headers(response: httpx2.Response) -> None:
     attempt = _active_attempt.get()
-    attempt.response_started = True
-    if not response.is_success:
-        status = _WireStatus(response.status_code)
-        header = attempt.header
-        if not header.done():
-            header.set_result(status)
-        # HTTPX closes the response stream when a response hook raises.
-        raise status
+    if response.is_success:
+        attempt.received_2xx = True
+        attempt.native_request_id = response.headers.get("x-typesafe-request-id")
+        return
+    status = _WireStatus(response.status_code)
+    if not attempt.header.done():
+        attempt.header.set_result(status)
+    # HTTPX closes the response stream when a response hook raises.
+    raise status
 
 
 def _classify(
-    error: Exception, response_started: bool = False, *, empty_eof: bool = False,
-) -> tuple[FailureReason, int | None]:
+    error: Exception, provider: CascadeProvider, observed: _Attempt,
+) -> tuple[FailureReason, int | None, bool]:
     if isinstance(error, _WireStatus):
-        return "http", error.status
+        return "http", error.status, error.status in (408, 429) or 500 <= error.status < 600
     if isinstance(error, (OpenAIDecisionsError, DecisionsError)):
         if error.kind == "refusal":
-            return "refusal", None
+            return "refusal", None, False
         if error.kind in ("response", "http"):
-            # A 2xx failure envelope can cause the adapter to synthesize a status.
-            return "response", None
+            # Validation can fail before the adapter encounters an explicit refusal or error.
+            issue = _cascade_response_issue(error.body, provider) if observed.received_2xx else None
+            if issue == "refusal":
+                return "refusal", None, False
+            # Adapter HTTP errors on 2xx are failure envelopes. _WireStatus handles actual HTTP status.
+            return "response", None, observed.received_2xx and error.kind == "response" and issue != "error"
     if isinstance(error, TypeSafeClientError) and error.diagnostic.code == "provider-response":
-        return "response", None
+        return "response", None, observed.received_2xx
     cause: BaseException | None = error
     seen: set[int] = set()
     while cause is not None and id(cause) not in seen:
         seen.add(id(cause))
         if isinstance(cause, (TimeoutError, httpx2.TimeoutException)):
-            return "timeout", None
+            return "timeout", None, True
+        if isinstance(cause, httpx2.DecodingError) and observed.received_2xx:
+            return "response", None, True
         if isinstance(cause, httpx2.RemoteProtocolError):
             core = cause.__cause__
             # HTTPcore raises pre-header EOF directly. A parser failure can survive as suppressed context.
             if (
-                empty_eof
-                and not response_started
+                observed.empty_eof
+                and not observed.header_bytes_seen
+                and not observed.received_2xx
                 and isinstance(core, CoreRemoteProtocolError)
                 and (cause.__context__ is None or cause.__context__ is core)
                 and core.__cause__ is None
                 and core.__context__ is None
             ):
-                return "network", None
-            return "response", None
+                return "network", None, True
+            return "response", None, observed.received_2xx
         if isinstance(cause, (ConnectionError, httpx2.NetworkError)):
-            return ("response" if response_started else "network"), None
+            if observed.received_2xx or observed.header_bytes_seen:
+                return "response", None, observed.received_2xx
+            return "network", None, True
         cause = cause.__cause__
-    return "unexpected", None
+    return "unexpected", None, False
 
 
 def _portable_answers(answers: dict[str, dict[str, Any]]) -> dict[str, Any]:
@@ -345,8 +362,6 @@ def _portable_answers(answers: dict[str, dict[str, Any]]) -> dict[str, Any]:
     }
     portable = {}
     for identifier, answer in answers.items():
-        if answer.get("missing") is True:
-            raise _NativeResponseError("Incomplete Decisions answer", kind="response")
         allowed = fields[answer["type"]]
         if answer["type"] == "noul" and "confidence" in answer:
             allowed += ("confidence",)
@@ -402,7 +417,9 @@ class CascadeClient:
                     )
                     stack.push_async_callback(http.aclose)
                     await http.__aenter__()
-                    clients.append(target.build(http_client=http))
+                    client = target.build(http_client=http)
+                    client._check_cascade_response = True
+                    clients.append(client)
                 except Exception:
                     raise _preflight_error(
                         "provider-client",
@@ -519,16 +536,13 @@ class CascadeClient:
                     "call_id": call_id, "attempts": attempts,
                 }
 
-            reason, status = _classify(outcome, observed.response_started, empty_eof=observed.empty_eof)
+            reason, status, retryable = _classify(outcome, target.provider, observed)
             attempt["outcome"] = "failed"
             attempt["reason"] = reason
             if status is not None:
                 attempt["status"] = status
             attempts.append(attempt)
             causes.append(outcome)
-            retryable = reason in ("timeout", "network") or (
-                status is not None and (status in (408, 429) or 500 <= status < 600)
-            )
             has_next = index < len(self._clients)
             will_advance = retryable and has_next and monotonic_ns() < end
             _logger.error(json.dumps({

@@ -14,8 +14,9 @@ from urllib.parse import urlsplit
 import httpx2
 
 from .client import _is_retryable_connection, _retry_after_seconds
+from .decisions_codec import _cascade_response_issue
 from .diagnostics import SystemOnePromptsError, diagnostic
-from .json_values import canonical_json, is_json_value
+from .json_values import _reject_json_constant, canonical_json, is_json_value
 from .locate import index_source
 from .questions import validate_questions
 
@@ -136,7 +137,7 @@ def _decode(raw: Any, questions: Any, ids: list[str], request_id: str | None) ->
         )
 
     def probability(value: Any) -> Any:
-        if type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= 1:
+        if type(value) not in (int, float) or not 0 <= value <= 1 or not math.isfinite(value):
             invalid("invalid probability/confidence")
         return value
 
@@ -214,8 +215,8 @@ def _decode(raw: Any, questions: Any, ids: list[str], request_id: str | None) ->
             score = answer.get("score")
             if (
                 type(score) not in (int, float)
-                or not math.isfinite(score)
                 or not 0 <= score <= len(labels) - 1
+                or not math.isfinite(score)
             ):
                 invalid("invalid score")
             answers[identifier] = {
@@ -243,6 +244,8 @@ def _decode(raw: Any, questions: Any, ids: list[str], request_id: str | None) ->
 
 
 class OpenAIDecisionsClient:
+    _check_cascade_response = False
+
     def __init__(
         self,
         *,
@@ -367,11 +370,19 @@ class OpenAIDecisionsClient:
             else:
                 request_id = response.headers.get("x-request-id")
                 try:
-                    raw = response.json()
+                    raw = (
+                        response.json(parse_constant=_reject_json_constant)
+                        if self._check_cascade_response else response.json()
+                    )
                 except Exception:
                     raw = response.text
                 if 200 <= response.status_code < 300:
-                    return _decode(raw, snapshot, ids, request_id)
+                    result = _decode(raw, snapshot, ids, request_id)
+                    if self._check_cascade_response and _cascade_response_issue(raw, "openai"):
+                        raise OpenAIDecisionsError(
+                            "Invalid Decisions response", kind="response", body=raw, request_id=request_id,
+                        )
+                    return result
                 retry_after = _retry_after_seconds(response.headers)
                 if (
                     attempt >= self.max_retries

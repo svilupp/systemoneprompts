@@ -1,6 +1,6 @@
 {
   "name": "systemoneprompts",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "TOML decision definitions for TypeSafe, OpenAI, Gemini, Cloudflare, and OpenRouter",
   "type": "module",
   "license": "MIT",

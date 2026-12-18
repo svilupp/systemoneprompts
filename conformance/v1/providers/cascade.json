@@ -119,6 +119,117 @@
       ]
     }
   },
+  "responses": {
+    "request": {
+      "state": {"message": "A support ticket"},
+      "questions": {
+        "block": {"type": "noul", "instructions": "Should this ticket be blocked?"},
+        "formal": {"type": "noul", "instructions": "Is the message formal?"}
+      }
+    },
+    "winner": {
+      "model": "google/gemini-decision-2",
+      "answers": {"block": {"type": "noul", "noul": 0.91}, "formal": {"type": "noul", "noul": 0.2}},
+      "usage": {"input_tokens": 7, "output_tokens": 2}
+    },
+    "cases": [
+      {
+        "id": "partial-jev", "provider": "openrouter", "model": "typesafe/jev-1.16",
+        "body": {"model": "typesafe/jev-1.16", "answers": {"block": {"type": "noul", "noul": 0.99}}, "usage": {"input_tokens": 5, "output_tokens": 1}},
+        "outcome": "advance", "reason": "response"
+      },
+      {
+        "id": "low-confidence-winner", "provider": "typesafe",
+        "body": {"model": "jev-1.16.0", "error": null, "answers": {"block": {"type": "noul", "noul": 0.5}, "formal": {"type": "noul", "noul": 0.5}}, "usage": {"input_tokens": 5, "output_tokens": 1}},
+        "outcome": "success"
+      },
+      {
+        "id": "explicitly-missing", "provider": "typesafe",
+        "body": {"model": "jev-1.16.0", "answers": {"block": {"type": "noul", "noul": 0.99}, "formal": {"type": "noul", "noul": 0.5, "missing": true}}, "usage": {"input_tokens": 5, "output_tokens": 1}},
+        "outcome": "advance", "reason": "response"
+      },
+      {
+        "id": "openai-explicitly-missing", "provider": "openai",
+        "body": {"model": "gpt-6-luna", "answers": [{"name": "q0", "type": "predicate", "probability": 0.99}, {"name": "q1", "type": "predicate", "probability": 0.5, "missing": true}], "usage": {"input_tokens": 5, "output_tokens": 1}},
+        "outcome": "advance", "reason": "response"
+      },
+      {
+        "id": "invalid-probability", "provider": "gemini",
+        "body": {"answers": {"q0": {"type": "noul", "noul": 1.2}, "q1": {"type": "noul", "noul": 0.3}}, "usage": {"total_input_tokens": 5, "total_output_tokens": 2}},
+        "outcome": "advance", "reason": "response"
+      },
+      {
+        "id": "empty-answers", "provider": "openai",
+        "body": {"model": "gpt-6-luna", "answers": [], "usage": {"input_tokens": 5, "output_tokens": 0}},
+        "outcome": "advance", "reason": "response"
+      },
+      {
+        "id": "invalid-result", "provider": "cloudflare",
+        "body": {"success": true, "result": {}},
+        "outcome": "advance", "reason": "response"
+      },
+      {
+        "id": "mixed-refusal", "provider": "openrouter",
+        "body": {"model": "upstream", "answers": {"block": {"type": "noul", "noul": 0.99}, "formal": {"type": "refusal"}}, "usage": {"input_tokens": 5, "output_tokens": 1}},
+        "outcome": "terminal", "reason": "refusal"
+      },
+      {
+        "id": "wrapped-refusal", "provider": "cloudflare",
+        "body": {"success": true, "result": {"answers": {"q0": {"type": "refusal"}}}},
+        "outcome": "terminal", "reason": "refusal"
+      },
+      {
+        "id": "refusal-in-failure-envelope", "provider": "cloudflare",
+        "body": {"success": false, "result": {"answers": {"q0": {"type": "refusal"}}}},
+        "outcome": "terminal", "reason": "refusal"
+      },
+      {
+        "id": "refusal-with-missing-fields", "provider": "openai",
+        "body": {"answers": [{"name": "q0", "type": "refusal"}]},
+        "outcome": "terminal", "reason": "refusal"
+      },
+      {
+        "id": "gemini-block", "provider": "gemini",
+        "body": {"prompt_feedback": {"block_reason": "SAFETY"}},
+        "outcome": "terminal", "reason": "refusal"
+      },
+      {
+        "id": "provider-error", "provider": "openrouter",
+        "body": {"error": {"code": 403, "message": "body-secret"}},
+        "outcome": "terminal", "reason": "response"
+      },
+      {
+        "id": "native-error-with-answers", "provider": "typesafe",
+        "body": {"model": "jev-1.16.0", "error": {"code": 503, "message": "body-secret"}, "answers": {"block": {"type": "noul", "noul": 0.99}, "formal": {"type": "noul", "noul": 0.5}}, "usage": {"input_tokens": 5, "output_tokens": 1}},
+        "outcome": "terminal", "reason": "response"
+      },
+      {
+        "id": "openrouter-failure-with-missing-marker", "provider": "openrouter",
+        "body": {"model": "typesafe/jev-1.16", "success": false, "answers": {"block": {"type": "noul", "noul": 0.99}, "formal": {"type": "noul", "noul": 0.5, "missing": true}}, "usage": {"input_tokens": 5, "output_tokens": 1}},
+        "outcome": "terminal", "reason": "response"
+      },
+      {
+        "id": "openai-error-with-answers", "provider": "openai",
+        "body": {"model": "gpt-6-luna", "error": {"code": 429, "message": "body-secret"}, "answers": [{"name": "q0", "type": "predicate", "probability": 0.99}, {"name": "q1", "type": "predicate", "probability": 0.5}], "usage": {"input_tokens": 5, "output_tokens": 1}},
+        "outcome": "terminal", "reason": "response"
+      },
+      {
+        "id": "openai-failure-with-answers", "provider": "openai",
+        "body": {"model": "gpt-6-luna", "success": false, "answers": [{"name": "q0", "type": "predicate", "probability": 0.99}, {"name": "q1", "type": "predicate", "probability": 0.5}], "usage": {"input_tokens": 5, "output_tokens": 1}},
+        "outcome": "terminal", "reason": "response"
+      },
+      {
+        "id": "gemini-error-with-answers", "provider": "gemini",
+        "body": {"error": {"code": 503, "message": "body-secret"}, "answers": {"q0": {"type": "noul", "noul": 0.99}, "q1": {"type": "noul", "noul": 0.5}}, "usage": {"total_input_tokens": 5, "total_output_tokens": 1}},
+        "outcome": "terminal", "reason": "response"
+      },
+      {
+        "id": "cloudflare-error-with-result", "provider": "cloudflare",
+        "body": {"success": true, "error": {"code": 503, "message": "body-secret"}, "result": {"model": "clef", "answers": {"q0": {"type": "noul", "noul": 0.99}, "q1": {"type": "noul", "noul": 0.5}}, "usage": {"input_tokens": 5, "output_tokens": 1}}},
+        "outcome": "terminal", "reason": "response"
+      }
+    ]
+  },
   "statuses": [
     {"status": 307, "advance": false},
     {"status": 401, "advance": false},
