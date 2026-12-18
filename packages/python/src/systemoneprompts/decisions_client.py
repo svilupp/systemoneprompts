@@ -14,7 +14,7 @@ import httpx2
 
 from .client import _is_retryable_connection, _retry_after_seconds
 from .decisions_codec import DecisionsError, _cascade_response_issue
-from .json_values import canonical_json
+from .json_values import _reject_json_constant, canonical_json
 
 
 class DecisionsClient(ABC):
@@ -165,7 +165,10 @@ class DecisionsClient(ABC):
                     "x-request-id"
                 )
                 try:
-                    raw = response.json()
+                    raw = (
+                        response.json(parse_constant=_reject_json_constant)
+                        if self._check_cascade_response else response.json()
+                    )
                 except Exception:
                     raw = response.text
                 status = response.status_code

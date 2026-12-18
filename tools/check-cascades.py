@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import gzip
 import json
 import os
 import subprocess
@@ -86,15 +85,12 @@ class Endpoint(BaseHTTPRequestHandler):
             self.close_connection = True
             return
         if reply in ("empty", "invalid-json", "refusal", "bad-gzip"):
-            if reply == "bad-gzip":
-                data = bytearray(gzip.compress(b'{"error":"body-secret"}'))
-                data[-8] ^= 0xff  # Corrupt the checksum.
-            else:
-                data = {
-                    "empty": b"",
-                    "invalid-json": b'{"model":"body-secret","answers":',
-                    "refusal": b'{"answers":{"urgent":{"type":"refusal"}}}',
-                }[reply]
+            data = {
+                "empty": b"",
+                "invalid-json": b'{"model":"body-secret","answers":',
+                "refusal": b'{"answers":{"urgent":{"type":"refusal"}}}',
+                "bad-gzip": b"invalid gzip payload",
+            }[reply]
             self.send_response(204 if reply == "empty" else 200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
@@ -105,6 +101,14 @@ class Endpoint(BaseHTTPRequestHandler):
                 # Let all three runtimes observe the 200 before reading the bad body.
                 self.wfile.flush()
                 sleep(0.05)
+                # Give the decoder invalid data while the HTTP body is still open.
+                self.wfile.write(data[:-1])
+                sleep(0.05)
+                try:
+                    self.wfile.write(data[-1:])
+                except (BrokenPipeError, ConnectionResetError):
+                    pass  # The client can close the stream as soon as decoding fails.
+                return
             self.wfile.write(data)
             return
         if reply == "ok":

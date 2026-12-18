@@ -418,8 +418,7 @@ class CascadeClient:
                     stack.push_async_callback(http.aclose)
                     await http.__aenter__()
                     client = target.build(http_client=http)
-                    if target.provider not in ("typesafe", "openrouter"):
-                        client._check_cascade_response = True
+                    client._check_cascade_response = True
                     clients.append(client)
                 except Exception:
                     raise _preflight_error(

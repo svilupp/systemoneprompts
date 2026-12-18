@@ -861,6 +861,50 @@ def test_cascade_2xx_responses(monkeypatch, caplog, case):
     assert "-secret" not in caplog.text
 
 
+@pytest.mark.parametrize(("provider", "fixture", "invalid"), [
+    pytest.param("typesafe", NATIVE_FIXTURE, "NaN", id="native-nan"),
+    pytest.param("openrouter", NATIVE_FIXTURE, "Infinity", id="router-infinity"),
+    pytest.param("openai", OPENAI[0], "-Infinity", id="openai-negative-infinity"),
+    pytest.param("gemini", GEMINI, "NaN", id="gemini-nan"),
+    pytest.param("cloudflare", CLOUDFLARE, "Infinity", id="cloudflare-infinity"),
+    pytest.param("openai", OPENAI[0], "probability", id="openai-huge-probability"),
+    pytest.param("openai", OPENAI[0], "score", id="openai-huge-score"),
+])
+def test_cascade_recovers_from_invalid_wire_values(monkeypatch, caplog, provider, fixture, invalid):
+    body = copy.deepcopy(fixture["response"])
+    if invalid in ("probability", "score"):
+        answer = next(answer for answer in body["answers"] if invalid in answer)
+        answer[invalid] = 10**400
+    else:
+        body["extra"] = float(invalid)
+    # Build raw bytes because the HTTP client's JSON encoder rejects non-JSON constants.
+    wire = json.dumps(body).encode()
+    winner = {**fixture["result"], "model": "backup-winner"}
+    calls = []
+
+    async def handle(request):
+        calls.append(request)
+        if len(calls) == 1:
+            return httpx2.Response(200, content=wire)
+        return httpx2.Response(200, json=winner)
+
+    inject(monkeypatch, handle)
+
+    async def run():
+        plan = {"models": [{"provider": provider}, {"provider": "openrouter", "model": "backup"}]}
+        async with CascadeClient(plan, environ=ENV) as client:
+            return await client.system_one(state=fixture["state"], questions=fixture["questions"])
+
+    result = asyncio.run(run())
+    first, second = result["attempts"]
+    assert first["provider"] == provider and first["reason"] == "response"
+    assert second["outcome"] == "success" and second["requested_model"] == "backup"
+    assert {key: result[key] for key in winner} == winner
+    assert len(calls) == 2
+    [event] = events(caplog)
+    assert event["reason"] == "response" and event["will_advance"] is True
+
+
 @pytest.mark.parametrize(("provider", "body", "source", "reason"), [
     ("cloudflare", {"success": False, "errors": ["body-secret"]}, REQUEST, "response"),
     ("gemini", {"prompt_feedback": {"block_reason": "body-secret"}}, REQUEST, "refusal"),

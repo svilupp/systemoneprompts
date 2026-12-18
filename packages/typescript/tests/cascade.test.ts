@@ -485,6 +485,24 @@ test("protocol and decoding errors require 2xx headers to advance", async () => 
     [Object.assign(new Error("socket-secret"), { code: "UND_ERR_SOCKET" }), true],
     [Object.assign(new Error("gzip-secret"), { code: "Z_DATA_ERROR" }), true],
     [Object.assign(new Error("gzip-secret"), { code: "Z_DATA_ERROR" }), false, "unexpected"],
+    ...[
+      "ZSTD_error_prefix_unknown",
+      "ZSTD_error_frameParameter_unsupported",
+      "ZSTD_error_corruption_detected",
+      "ZSTD_error_checksum_wrong",
+      "ZstdDecompressionError",
+    ].flatMap((code) => {
+      const cause = Object.assign(new Error("zstd-secret"), { code });
+      return [
+        [cause, true],
+        [cause, false, "unexpected"],
+      ] as const;
+    }),
+    [
+      Object.assign(new Error("zstd-secret"), { code: "ZSTD_error_memory_allocation" }),
+      true,
+      "unexpected",
+    ],
     [new Error("unknown-secret"), true, "unexpected"],
   ] as const;
   for (const [cause, headers, reason = "response"] of scenarios) {

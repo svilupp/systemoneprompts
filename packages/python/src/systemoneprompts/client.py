@@ -22,6 +22,7 @@ from .cloudflare import (
     create_cloudflare_transport,
 )
 from .diagnostics import SystemOnePromptsError, diagnostic
+from .json_values import _reject_json_constant
 from .model import DEFAULT_MODEL
 from .openrouter import openrouter_base_url
 
@@ -152,6 +153,8 @@ class TypeSafeClient:
     timeouts, proxies, or connection limits. Pass `transport` for tests and the
     per-question cache. `system_one` is async either way.
     """
+
+    _check_cascade_response = False
 
     def __init__(
         self,
@@ -473,7 +476,10 @@ class TypeSafeClient:
             request_id = headers.get("x-typesafe-request-id")
         status = int(getattr(response, "status_code", 0) or 0)
         try:
-            body = response.json()
+            body = (
+                response.json(parse_constant=_reject_json_constant)
+                if self._check_cascade_response else response.json()
+            )
         except Exception:
             body = getattr(response, "text", None)
         if 200 <= status < 300:

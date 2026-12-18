@@ -238,6 +238,17 @@ const BODY_DECODING_CODES = new Set([
   "Z_NEED_DICT",
   "ZlibError",
   "BrotliDecompressionError",
+  "ZstdDecompressionError",
+  "ZSTD_error_prefix_unknown",
+  "ZSTD_error_version_unsupported",
+  "ZSTD_error_frameParameter_unsupported",
+  "ZSTD_error_frameParameter_windowTooLarge",
+  "ZSTD_error_corruption_detected",
+  "ZSTD_error_checksum_wrong",
+  "ZSTD_error_literals_headerWrong",
+  "ZSTD_error_dictionary_corrupted",
+  "ZSTD_error_dictionary_wrong",
+  "ZSTD_error_srcSize_wrong",
 ]);
 
 function classifyTransport(error: unknown, received2xx: boolean): ClassifiedFailure {
