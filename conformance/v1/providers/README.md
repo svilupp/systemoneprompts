@@ -29,7 +29,9 @@ and positioned endpoint diagnostics.
 
 `cascade.json` defines shared cases for ordered provider plans: the preferred
 root `[cascade]` `models` form, the legacy `[provider]` `cascade` form, entry
-aliases, conflicts and positioned diagnostics. Run
+aliases, conflicts and positioned diagnostics. Synthetic 2xx cases cover
+whole-request fallback after invalid answers, a complete low-confidence
+winner, and stopping on provider refusals and error envelopes. Run
 `make check-cascades` to exercise the Node, Bun and Python CLIs against local
-HTTP servers. It checks timeouts before and after headers, early HTTP errors,
-credential isolation, per-attempt logs and eval results without live API keys.
+HTTP servers. It checks timeouts before and after headers, corrupted gzip,
+early HTTP errors, credential isolation, per-attempt logs and eval results.

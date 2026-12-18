@@ -1,6 +1,7 @@
 import { hasVisionFeatures } from "./assets.js";
 import { attemptFetch, type SystemOneCallOptions } from "./client.js";
 import { isCachingFetch } from "./cloudflare.js";
+import { cascadeResponseIssue } from "./decisions-codec.js";
 import type { Fetch, Questions, SystemOneRequest, SystemOneResult } from "./native.js";
 import {
   decodeDecisionsResponse,
@@ -160,7 +161,10 @@ export class OpenAIDecisionsClient implements SystemOneClient {
       );
     }
     try {
-      return decodeDecisionsResponse(raw, questions, ids);
+      const result = decodeDecisionsResponse(raw, questions, ids);
+      if (options[attemptFetch] && cascadeResponseIssue(raw, "openai"))
+        throw new OpenAIDecisionsError("Invalid Decisions response", { kind: "response" });
+      return result;
     } catch (error) {
       if (error instanceof OpenAIDecisionsError)
         throw new OpenAIDecisionsError(error.message, {

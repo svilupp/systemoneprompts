@@ -49,6 +49,20 @@ const corpus = shared<{
     logs: Array<Record<string, unknown>>;
     result: SystemOneResult<{ urgent: { type: "noul" } }> & { attempts: CascadeAttempt[] };
   };
+  responses: {
+    request: { state: unknown; questions: Questions };
+    winner: SystemOneResult<Questions>;
+    cases: Array<
+      {
+        id: string;
+        provider: CascadeProvider;
+        model?: string;
+      } & (
+        | { outcome: "success"; body: SystemOneResult<Questions> }
+        | { outcome: "advance" | "terminal"; body: unknown; reason: string }
+      )
+    >;
+  };
   statuses: Array<{ status: number; advance: boolean }>;
 }>("cascade");
 
@@ -460,7 +474,7 @@ test("known transport errors can advance and unknown errors remain terminal", as
   expect(JSON.stringify(log.mock.calls)).not.toContain("-secret");
 });
 
-test("parser failures and sockets interrupted after headers are terminal responses", async () => {
+test("protocol and decoding errors require 2xx headers to advance", async () => {
   const log = failureLogs();
   const scenarios = [
     [Object.assign(new Error("parser-secret"), { name: "HTTPParserError" }), false],
@@ -469,10 +483,15 @@ test("parser failures and sockets interrupted after headers are terminal respons
     [Object.assign(new Error("parser-secret"), { code: "Malformed_HTTP_Response" }), false],
     [Object.assign(new Error("parser-secret"), { code: "InvalidHTTPResponse" }), true],
     [Object.assign(new Error("socket-secret"), { code: "UND_ERR_SOCKET" }), true],
+    [Object.assign(new Error("gzip-secret"), { code: "Z_DATA_ERROR" }), true],
+    [Object.assign(new Error("gzip-secret"), { code: "Z_DATA_ERROR" }), false, "unexpected"],
+    [new Error("unknown-secret"), true, "unexpected"],
   ] as const;
-  for (const [cause, headers] of scenarios) {
+  for (const [cause, headers, reason = "response"] of scenarios) {
     const error = new TypeError("opaque", { cause });
+    let calls = 0;
     const fetch = mock(async () => {
+      if (++calls > 1) return Response.json(native);
       if (!headers) throw error;
       return new Response(
         new ReadableStream({
@@ -482,10 +501,12 @@ test("parser failures and sockets interrupted after headers are terminal respons
         }),
       );
     });
-    const terminal = await failure(new CascadeClient(nativePlan, { fetch }).systemOne(request));
-    expect(terminal.reason).toBe("terminal");
-    expect(terminal.attempts).toEqual([expect.objectContaining({ reason: "response" })]);
-    expect(fetch).toHaveBeenCalledTimes(1);
+    const call = new CascadeClient(nativePlan, { fetch }).systemOne(request);
+    const advance = headers && reason === "response";
+    if (advance) expect((await call).attempts).toHaveLength(2);
+    else expect((await failure(call)).reason).toBe("terminal");
+    expect(rows(log).at(-1)).toMatchObject({ reason, will_advance: advance });
+    expect(fetch).toHaveBeenCalledTimes(advance ? 2 : 1);
   }
   expect(JSON.stringify(log.mock.calls)).not.toContain("-secret");
 });
@@ -527,7 +548,70 @@ test("Bun fetch stops on malformed status and headers and advances on empty EOF"
   }
 });
 
-test("terminal response errors retain prior failures and redact report IDs", async () => {
+for (const scenario of corpus.responses.cases) {
+  test(`cascade 2xx response: ${scenario.id}`, async () => {
+    const { request, winner } = corpus.responses;
+    const { provider, model, body, outcome } = scenario;
+    const log = failureLogs();
+    const calls: unknown[] = [];
+    const client = new CascadeClient(
+      {
+        models: [
+          model ? { provider, model } : { provider },
+          { provider: "openrouter", model: winner.model },
+          { provider: "typesafe", model: "third" },
+        ],
+      },
+      {
+        fetch: async (_url, init) => {
+          calls.push(JSON.parse(String(init?.body)));
+          return Response.json(calls.length === 1 ? body : winner, {
+            headers: {
+              "x-request-id": "request-secret",
+              "x-typesafe-request-id": "request-secret",
+            },
+          });
+        },
+      },
+    );
+    const call = client.systemOne(request);
+    if (outcome === "success") {
+      const { model, answers, usage, attempts } = await call;
+      expect(model).toBe(scenario.body.model);
+      expect(answers).toEqual(scenario.body.answers);
+      expect(usage).toEqual(scenario.body.usage);
+      expect(attempts).toEqual([expect.objectContaining({ outcome: "success" })]);
+      expect(calls).toHaveLength(1);
+      expect(log).not.toHaveBeenCalled();
+      return;
+    }
+    const { reason } = scenario;
+    if (outcome === "advance") {
+      const { model, answers, usage, attempts } = await call;
+      expect({ model, answers, usage }).toEqual(winner);
+      expect(attempts).toEqual([
+        expect.objectContaining({ outcome: "failed", reason, provider }),
+        expect.objectContaining({ outcome: "success", requested_model: winner.model }),
+      ]);
+      if (scenario.model) expect(calls[0]).toEqual({ ...request, model: scenario.model });
+      expect(calls[1]).toEqual({ ...request, model: winner.model });
+    } else {
+      const error = await failure(call);
+      expect(error.reason).toBe("terminal");
+      expect(error.attempts).toEqual([expect.objectContaining({ outcome: "failed", reason })]);
+      expect(error.causes).toEqual([
+        expect.objectContaining({ body, requestId: "request-secret" }),
+      ]);
+    }
+    const advance = outcome === "advance";
+    expect(calls).toHaveLength(advance ? 2 : 1);
+    expect(rows(log)).toEqual([expect.objectContaining({ reason, will_advance: advance })]);
+    expect(rows(log)[0]).not.toHaveProperty("status");
+    expect(JSON.stringify(log.mock.calls)).not.toContain("-secret");
+  });
+}
+
+test("response failures retain prior failures and redact report IDs", async () => {
   const log = failureLogs();
   const scenarios: Array<{
     name: CascadeProvider;
@@ -539,7 +623,7 @@ test("terminal response errors retain prior failures and redact report IDs", asy
     {
       name: "gemini",
       body: { prompt_feedback: { block_reason: "secret-canary" } },
-      reason: "response",
+      reason: "refusal",
     },
     {
       name: "openai",
@@ -601,12 +685,15 @@ test("terminal response errors retain prior failures and redact report IDs", asy
       },
     );
     const error = await failure(client.systemOne<Questions>(input ?? request));
-    expect(error.reason).toBe("terminal");
-    expect(error.attempts).toHaveLength(2);
+    const terminal = name === "cloudflare" || reason === "refusal";
+    expect(error.reason).toBe(terminal ? "terminal" : "exhausted");
+    expect(error.attempts).toHaveLength(terminal ? 2 : 3);
+    expect(error.causes).toHaveLength(error.attempts.length);
     expect(error.attempts[0]).toMatchObject({ requested_model: "[redacted]", status: 503 });
     expect(error.attempts[1]).toMatchObject({ reason });
     expect(error.attempts[1]).not.toHaveProperty("status");
-    expect(calls).toBe(2);
+    expect(calls).toBe(error.attempts.length);
+    expect(rows(log).at(-1)).toMatchObject({ will_advance: false, reason });
   }
   expect(JSON.stringify(log.mock.calls)).not.toContain("secret-canary");
 });
@@ -645,6 +732,23 @@ test("monotonic cutoff ties favor headers, and late successes cannot borrow budg
     expect(calls).toBe(sends);
   }
   expect(rows(log).at(-1)).toMatchObject({ reason: "http", status: 403, will_advance: false });
+});
+
+test("an invalid 2xx cannot start the next entry after the budget expires", async () => {
+  let now = 0;
+  spyOn(performance, "now").mockImplementation(() => now);
+  const log = failureLogs();
+  log.mockImplementation(() => {
+    now = 2000;
+  });
+  const fetch = mock(async () => Response.json({ ...native, answers: {} }));
+  const client = new CascadeClient({ ...nativePlan, timeoutMs: 1000 }, { fetch });
+  const error = await failure(client.systemOne(request));
+  expect(error.reason).toBe("budget");
+  expect(error.attempts).toEqual([expect.objectContaining({ reason: "response" })]);
+  expect(error.causes).toHaveLength(1);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(rows(log)).toEqual([expect.objectContaining({ reason: "response", will_advance: true })]);
 });
 
 test("cancellation wins before, during and between entries and leaves other calls reusable", async () => {
@@ -698,17 +802,18 @@ test("cancellation wins before, during and between entries and leaves other call
   expect(sends).toBe(5);
   expect(log).not.toHaveBeenCalled();
 
-  const between = new AbortController();
-  log.mockImplementation(() => between.abort(reason));
-  const failedClient = new CascadeClient(nativePlan, {
-    fetch: async () => {
-      sends++;
-      return new Response(null, { status: 503 });
-    },
-  });
-  await expect(failedClient.systemOne(request, { signal: between.signal })).rejects.toBe(reason);
-  expect(sends).toBe(6);
-  expect(log).toHaveBeenCalledTimes(1);
+  for (const [response, failureReason] of [
+    [new Response(null, { status: 503 }), "http"],
+    [Response.json({ ...native, answers: {} }), "response"],
+  ] as const) {
+    const between = new AbortController();
+    log.mockImplementation(() => between.abort(reason));
+    const fetch = mock(async () => response);
+    const failedClient = new CascadeClient(nativePlan, { fetch });
+    await expect(failedClient.systemOne(request, { signal: between.signal })).rejects.toBe(reason);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(rows(log).at(-1)).toMatchObject({ reason: failureReason, will_advance: true });
+  }
 });
 
 test("batch keeps independent histories, callbacks and taxonomy stay outside fallback", async () => {

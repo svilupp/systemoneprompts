@@ -421,10 +421,17 @@ def test_cascade_network_and_timeout_causes_are_typed(monkeypatch, caplog, cause
     ("parser", True),
     ("direct", True),
     ("ambiguous", False),
+    ("decoding", False),
+    ("decoding", True),
+    ("unknown", True),
 ])
 def test_cascade_requires_transport_evidence_for_protocol_failures(monkeypatch, caplog, wire, headers):
     calls = []
-    error = httpx2.RemoteProtocolError("wire-secret")
+    error_type = {
+        "decoding": httpx2.DecodingError,
+        "unknown": RuntimeError,
+    }.get(wire, httpx2.RemoteProtocolError)
+    error = error_type("wire-secret")
     if wire in ("direct", "parser", "parser-context"):
         core = CoreRemoteProtocolError("wire-secret")
         if wire == "parser":
@@ -448,17 +455,23 @@ def test_cascade_requires_transport_evidence_for_protocol_failures(monkeypatch, 
         raise error
 
     inject(monkeypatch, handle)
+    reason = "unexpected" if wire == "unknown" or (wire == "decoding" and not headers) else "response"
+    advance = headers and reason == "response"
 
     async def run():
         async with CascadeClient(NATIVE_PLAN, environ=ENV) as client:
+            if advance:
+                assert len((await client.system_one(**REQUEST))["attempts"]) == 2
+                return
             with pytest.raises(CascadeError, match="terminal"):
                 await client.system_one(**REQUEST)
 
     asyncio.run(run())
     [event] = events(caplog)
-    assert event["reason"] == "response" and "status" not in event
+    assert event["reason"] == reason and "status" not in event
+    assert event["will_advance"] == advance
     assert "wire-secret" not in caplog.text
-    assert len(calls) == 1
+    assert len(calls) == (2 if advance else 1)
 
 
 @pytest.mark.parametrize(("wire", "reuse"), [
@@ -579,6 +592,39 @@ def test_cascade_exact_budget_and_header_priority(monkeypatch, caplog, elapsed_m
     assert events(caplog)[-1]["reason"] == ("http" if status == 403 else "timeout")
 
 
+def test_cascade_budget_expires_after_invalid_2xx(monkeypatch, caplog):
+    now = 0
+    calls = []
+    monkeypatch.setattr(cascade_module, "monotonic_ns", lambda: now)
+
+    async def handle(request):
+        calls.append(request)
+        return httpx2.Response(200, json={**NATIVE, "answers": {}})
+
+    logger = logging.getLogger(LOGGER)
+    log = logger.error
+
+    def expire_after_logging(line):
+        nonlocal now
+        log(line)
+        now = 2_000_000_000
+
+    monkeypatch.setattr(logger, "error", expire_after_logging)
+    inject(monkeypatch, handle)
+
+    async def run():
+        async with CascadeClient({**NATIVE_PLAN, "timeout_ms": 1000}, environ=ENV) as client:
+            with pytest.raises(CascadeError, match="budget") as error:
+                await client.system_one(**REQUEST)
+            assert len(error.value.causes) == len(error.value.attempts) == 1
+            assert error.value.attempts[0]["reason"] == "response"
+
+    asyncio.run(run())
+    assert len(calls) == 1
+    [event] = events(caplog)
+    assert event["reason"] == "response" and event["will_advance"] is True
+
+
 @pytest.mark.parametrize("late_error", [False, True])
 def test_cascade_cancellation_preserves_other_calls_and_observes_late_work(monkeypatch, caplog, late_error):
     calls = []
@@ -628,12 +674,13 @@ def test_cascade_cancellation_preserves_other_calls_and_observes_late_work(monke
 
 
 @pytest.mark.parametrize("stage", ["log", "queued", "before_send"])
-def test_cascade_honors_cancellation_queued_between_entries(monkeypatch, stage):
+@pytest.mark.parametrize("status", [503, 200])
+def test_cascade_honors_cancellation_queued_between_entries(monkeypatch, stage, status):
     calls = []
 
     async def handle(request):
         calls.append(request)
-        return httpx2.Response(503)
+        return httpx2.Response(status, json={})
 
     inject(monkeypatch, handle)
 
@@ -757,9 +804,66 @@ def test_python_cascade_cli_logging_restores_existing_handlers(monkeypatch, caps
     assert "raw-body-secret" not in line
 
 
+@pytest.mark.parametrize("case", CORPUS["responses"]["cases"], ids=lambda case: case["id"])
+def test_cascade_2xx_responses(monkeypatch, caplog, case):
+    request = CORPUS["responses"]["request"]
+    winner = CORPUS["responses"]["winner"]
+    calls = []
+
+    async def handle(req):
+        calls.append(json.loads(req.content))
+        return httpx2.Response(
+            200, json=case["body"] if len(calls) == 1 else winner,
+            headers={"x-request-id": "request-secret", "x-typesafe-request-id": "request-secret"},
+        )
+
+    inject(monkeypatch, handle)
+    outcome = case["outcome"]
+
+    async def run():
+        plan = {"models": [
+            {key: case[key] for key in ("provider", "model") if key in case},
+            {"provider": "openrouter", "model": winner["model"]},
+            {"provider": "typesafe", "model": "third"},
+        ]}
+        async with CascadeClient(plan, environ=ENV) as client:
+            if outcome == "success":
+                result = await client.system_one(**request)
+                assert {key: result[key] for key in winner} == {key: case["body"][key] for key in winner}
+                [attempt] = result["attempts"]
+                assert attempt["outcome"] == "success"
+            elif outcome == "advance":
+                result = await client.system_one(**request)
+                assert {key: result[key] for key in winner} == winner
+                first, second = result["attempts"]
+                assert first["outcome"] == "failed" and first["reason"] == case["reason"]
+                assert first["provider"] == case["provider"]
+                assert second["outcome"] == "success" and second["requested_model"] == winner["model"]
+                if "model" in case:
+                    assert calls[0] == {**request, "model": case["model"]}
+                assert calls[1] == {**request, "model": winner["model"]}
+            else:
+                with pytest.raises(CascadeError, match="terminal") as error:
+                    await client.system_one(**request)
+                [attempt], (cause,) = error.value.attempts, error.value.causes
+                assert attempt["outcome"] == "failed" and attempt["reason"] == case["reason"]
+                assert cause.body == case["body"] and cause.request_id == "request-secret"
+
+    asyncio.run(run())
+    advance = outcome == "advance"
+    assert len(calls) == (2 if advance else 1)
+    if outcome == "success":
+        assert not events(caplog)
+        return
+    [event] = events(caplog)
+    assert event["reason"] == case["reason"] and event["will_advance"] == advance
+    assert "status" not in event
+    assert "-secret" not in caplog.text
+
+
 @pytest.mark.parametrize(("provider", "body", "source", "reason"), [
     ("cloudflare", {"success": False, "errors": ["body-secret"]}, REQUEST, "response"),
-    ("gemini", {"prompt_feedback": {"block_reason": "body-secret"}}, REQUEST, "response"),
+    ("gemini", {"prompt_feedback": {"block_reason": "body-secret"}}, REQUEST, "refusal"),
     ("openai", next(case["response"] for case in OPENAI if case["name"] == "refusal"), OPENAI[0], "refusal"),
     ("openrouter", {**NATIVE, "answers": {}}, REQUEST, "response"),
     *[
@@ -775,8 +879,9 @@ def test_python_cascade_cli_logging_restores_existing_handlers(monkeypatch, caps
         for patch in ({"score": "0.7"}, {"legend": {"0": "changed", "1": {"impact": "High"}}})
     ],
 ], ids=["clef-envelope", "gemini-block", "openai-refusal", "missing-answer", "string-score", "changed-legend"])
-def test_cascade_terminal_errors_keep_earlier_attempts(monkeypatch, caplog, provider, body, source, reason):
+def test_cascade_response_errors_keep_earlier_attempts(monkeypatch, caplog, provider, body, source, reason):
     calls = []
+    terminal = provider == "cloudflare" or reason == "refusal"
 
     async def handle(request):
         calls.append(request)
@@ -793,15 +898,16 @@ def test_cascade_terminal_errors_keep_earlier_attempts(monkeypatch, caplog, prov
             {"name": "openrouter"},
         ]}
         async with CascadeClient(plan, environ=ENV) as client:
-            with pytest.raises(CascadeError, match="terminal") as error:
+            with pytest.raises(CascadeError, match="terminal" if terminal else "exhausted") as error:
                 await client.system_one(state=source["state"], questions=source["questions"])
-            assert len(error.value.causes) == 2
-            first, last = error.value.attempts
+            assert len(error.value.causes) == len(error.value.attempts) == (2 if terminal else 3)
+            first, *rest = error.value.attempts
             assert first["requested_model"] == "[redacted]" and first["status"] == 503
-            assert last["reason"] == reason and "status" not in last
+            assert all(row["reason"] == reason and "status" not in row for row in rest)
 
     asyncio.run(run())
-    assert len(calls) == 2
+    assert len(calls) == (2 if terminal else 3)
+    assert events(caplog)[-1]["will_advance"] is False
     assert "body-secret" not in caplog.text
 
 

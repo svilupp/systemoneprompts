@@ -16,7 +16,7 @@
 </head>
 <body>
 <h1 id="systemoneprompts-definition-contract">systemoneprompts definition contract</h1>
-<p>Package version: <code>0.5.0</code> for TypeScript and Python. Contract version: <code>v1</code>. Package versions and author-owned TOML <code>version</code> metadata are independent of the contract version.</p>
+<p>Package version: <code>0.5.1</code> for TypeScript and Python. Contract version: <code>v1</code>. Package versions and author-owned TOML <code>version</code> metadata are independent of the contract version.</p>
 <p>The TypeScript package is the reference implementation; the Python package is required to match the language-neutral rules below. Package-specific APIs may be idiomatic, but the parsed questions, state guarantees, factor truth tables, diagnostics, and generated artifacts must preserve the same behavior.</p>
 <h2 id="providers">Providers</h2>
 <p>A scalar TOML <code>provider</code> or CLI <code>--provider</code> selects one of five backends. The optional table form orders multiple calls as a <a href="#model-cascades">model cascade</a>.</p>
@@ -106,9 +106,17 @@ models = [
 </ul>
 <p>  HTTP 408, 429 and 5xx, timeouts and identified network failures advance   to the next entry if time remains. Other statuses stop the call.</p>
 <ul>
-<li>A 2xx body must arrive and pass validation before the deadline. Refusals,</li>
+<li>Once the client receives 2xx headers, an empty, interrupted, partial or</li>
 </ul>
-<p>  blocked, partial or malformed responses and unexpected errors stop the call.   Native TypeSafe and OpenRouter also require exact answer IDs and types,   complete bounded distributions, original Score legends, a nonblank model   and nonnegative integer token counts before normalization.</p>
+<p>  malformed body advances to the next entry if time remains. This includes   invalid JSON, recognized body decoding failures, missing answers, answers   marked <code>missing: true</code> and failed response validation. Discard the entire   failed result and ask every question again. If the last entry fails this   way, the cascade is <code>exhausted</code>.</p>
+<ul>
+<li>An explicit refusal or provider block stops the call even when other</li>
+</ul>
+<p>  answers are missing or malformed. Record <code>refusal</code> for a 2xx answer of   type <code>refusal</code> or Gemini <code>prompt_feedback.block_reason</code>. Explicit provider   error envelopes (a non-null <code>error</code> or <code>success: false</code>) stop the call   even alongside complete answers. Malformed HTTP headers and unexpected   errors also stop the call.</p>
+<ul>
+<li>Native TypeSafe and OpenRouter require exact answer IDs and types,</li>
+</ul>
+<p>  complete bounded distributions, original Score legends, a nonblank model   and nonnegative integer token counts before normalization.</p>
 <ul>
 <li>Return the first valid result, even with low confidence. Compute factors</li>
 </ul>

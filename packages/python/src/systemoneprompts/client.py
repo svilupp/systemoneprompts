@@ -42,7 +42,7 @@ def _package_version() -> str:
     try:
         return version("systemoneprompts")
     except PackageNotFoundError:
-        return "0.5.0"
+        return "0.5.1"
 
 
 class TypeSafeClientError(SystemOnePromptsError):

@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 import httpx2
 
 from .client import _is_retryable_connection, _retry_after_seconds
+from .decisions_codec import _cascade_response_issue
 from .diagnostics import SystemOnePromptsError, diagnostic
 from .json_values import canonical_json, is_json_value
 from .locate import index_source
@@ -243,6 +244,8 @@ def _decode(raw: Any, questions: Any, ids: list[str], request_id: str | None) ->
 
 
 class OpenAIDecisionsClient:
+    _check_cascade_response = False
+
     def __init__(
         self,
         *,
@@ -371,7 +374,12 @@ class OpenAIDecisionsClient:
                 except Exception:
                     raw = response.text
                 if 200 <= response.status_code < 300:
-                    return _decode(raw, snapshot, ids, request_id)
+                    result = _decode(raw, snapshot, ids, request_id)
+                    if self._check_cascade_response and _cascade_response_issue(raw, "openai"):
+                        raise OpenAIDecisionsError(
+                            "Invalid Decisions response", kind="response", body=raw, request_id=request_id,
+                        )
+                    return result
                 retry_after = _retry_after_seconds(response.headers)
                 if (
                     attempt >= self.max_retries

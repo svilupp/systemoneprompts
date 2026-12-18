@@ -148,6 +148,18 @@ Gateway cache scopes isolate endpoints and models from direct providers.
 
 ## Ordered model fallback
 
+In 0.5.1, an invalid body after 2xx headers can send the full input to the
+next configured model. In 0.5.0 this ended the call. Review the destinations
+and potential extra charges before upgrading. If the final entry also
+returns an invalid body, `CascadeError.reason` is now `exhausted`. A 2xx
+refusal or Gemini prompt block stops the cascade and records `refusal` in
+the attempt history. A non-null provider `error` or `success: false` stops
+the cascade even alongside complete answers. Only the winner's usage is reported.
+
+A fallback model can disagree with an answer from a partial result. If one
+answer must independently prevent an action, evaluate it separately from
+optional questions and enforce that decision in the application.
+
 The [cascade table](SPEC.md#model-cascades) extends v1. Scalar and omitted
 providers keep their defaults, retries, cache behavior and generated output.
 Existing 0.4.0 checked readers reject the legacy `[provider]` table with

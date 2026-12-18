@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.1 - 2026-12-18
+
+### Fixed
+
+- `CascadeClient` now tries the next configured model when a 2xx response
+  is empty, incomplete, malformed or interrupted. Each attempt still sends
+  the full request. Only the first complete, valid response supplies answers.
+- Explicit refusals and provider blocks still stop the cascade, even if
+  another answer is missing. A refused answer or Gemini prompt block in
+  a 2xx response now records `reason = "refusal"`. Single-provider retries
+  are unchanged.
+
 ## 0.5.0 - 2026-12-17
 
 ### Added

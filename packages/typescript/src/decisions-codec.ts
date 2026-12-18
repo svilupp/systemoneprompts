@@ -37,6 +37,38 @@ export class DecisionsError extends Error {
   }
 }
 
+/** Inspect the provider's parsed body while its envelope and answer markers are intact. */
+export function cascadeResponseIssue(
+  body: unknown,
+  provider: string,
+): "refusal" | "error" | "missing" | undefined {
+  if (!isPlainObject(body)) return;
+  if (
+    provider === "gemini" &&
+    isPlainObject(body.prompt_feedback) &&
+    body.prompt_feedback.block_reason
+  )
+    return "refusal";
+
+  const responses =
+    provider === "cloudflare" && isPlainObject(body.result) ? [body, body.result] : [body];
+  let issue: "error" | "missing" | undefined;
+  for (const { error, success, answers } of responses) {
+    if (error != null || success === false) issue = "error";
+    const entries = Array.isArray(answers)
+      ? answers
+      : isPlainObject(answers)
+        ? Object.values(answers)
+        : [];
+    for (const answer of entries) {
+      if (!isPlainObject(answer)) continue;
+      if (answer.type === "refusal") return "refusal";
+      if (answer.missing === true) issue ??= "missing";
+    }
+  }
+  return issue;
+}
+
 export interface DecisionsAdapter {
   provider: string;
   Error: typeof DecisionsError;

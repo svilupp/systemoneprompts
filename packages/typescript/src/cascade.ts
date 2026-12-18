@@ -16,7 +16,7 @@ import {
 } from "./client.js";
 import { isCachingFetch, isCloudflareFetch } from "./cloudflare.js";
 import { CloudflareDecisionsClient, adapter as cloudflare } from "./cloudflare-decisions.js";
-import { DecisionsError } from "./decisions-codec.js";
+import { cascadeResponseIssue, DecisionsError } from "./decisions-codec.js";
 import {
   diagnostic,
   type SourceLocation,
@@ -35,6 +35,7 @@ type Failure =
   | {
       reason: "timeout" | "network" | "refusal" | "response" | "unexpected";
     };
+type ClassifiedFailure = Failure & { canRetry: boolean };
 type AttemptInfo = {
   index: number;
   provider: CascadeProvider;
@@ -175,17 +176,37 @@ function makeClient(entry: CascadeEntry, options: CascadeOptions, position: numb
   }
 }
 
-function classify(error: unknown, responseStarted = false): Failure {
-  if (error instanceof WireStatus) return { reason: "http", status: error.status };
-  if (error instanceof EntryTimeout || error instanceof TypeSafeTimeoutError)
-    return { reason: "timeout" };
-  if (error instanceof OpenAIDecisionsError || error instanceof DecisionsError) {
-    if (error.kind === "timeout" || error.kind === "refusal") return { reason: error.kind };
-    // The adapter can synthesize an HTTP error for a 2xx failure envelope.
-    if (error.kind === "response" || error.kind === "http") return { reason: "response" };
-    if (error.kind === "transport") return classifyTransport(error.body, responseStarted);
+function classify(
+  error: unknown,
+  provider: CascadeProvider,
+  received2xx = false,
+): ClassifiedFailure {
+  if (error instanceof WireStatus) {
+    const { status } = error;
+    return {
+      reason: "http",
+      status,
+      canRetry: status === 408 || status === 429 || (status >= 500 && status < 600),
+    };
   }
-  return classifyTransport(error, responseStarted);
+  if (error instanceof EntryTimeout || error instanceof TypeSafeTimeoutError)
+    return { reason: "timeout", canRetry: true };
+  if (error instanceof OpenAIDecisionsError || error instanceof DecisionsError) {
+    if (error.kind === "timeout" || error.kind === "refusal")
+      return { reason: error.kind, canRetry: error.kind === "timeout" };
+    if (error.kind === "response" || error.kind === "http") {
+      // Validation can fail before the adapter encounters an explicit refusal or error.
+      const issue = received2xx ? cascadeResponseIssue(error.body, provider) : undefined;
+      if (issue === "refusal") return { reason: "refusal", canRetry: false };
+      // Adapter HTTP errors on 2xx are failure envelopes. WireStatus handles actual HTTP status.
+      return {
+        reason: "response",
+        canRetry: received2xx && error.kind === "response" && issue !== "error",
+      };
+    }
+    if (error.kind === "transport") return classifyTransport(error.body, received2xx);
+  }
+  return classifyTransport(error, received2xx);
 }
 
 const TIMEOUT_CODES = new Set([
@@ -211,7 +232,15 @@ const NETWORK_CODES = new Set([
   "DNSException",
 ]);
 
-function classifyTransport(error: unknown, responseStarted: boolean): Failure {
+const BODY_DECODING_CODES = new Set([
+  "Z_DATA_ERROR",
+  "Z_BUF_ERROR",
+  "Z_NEED_DICT",
+  "ZlibError",
+  "BrotliDecompressionError",
+]);
+
+function classifyTransport(error: unknown, received2xx: boolean): ClassifiedFailure {
   const seen = new Set<Error>();
   let networkFailure = false;
   while (error instanceof Error && !seen.has(error)) {
@@ -224,12 +253,18 @@ function classifyTransport(error: unknown, responseStarted: boolean): Failure {
       code === "Malformed_HTTP_Response" ||
       code === "InvalidHTTPResponse"
     )
-      return { reason: "response" };
+      return { reason: "response", canRetry: received2xx };
+    if (
+      received2xx &&
+      typeof code === "string" &&
+      (BODY_DECODING_CODES.has(code) || code.startsWith("ERR__ERROR_FORMAT_"))
+    )
+      return { reason: "response", canRetry: true };
     if (
       (code && TIMEOUT_CODES.has(code)) ||
       (error instanceof DOMException && error.name === "TimeoutError")
     )
-      return { reason: "timeout" };
+      return { reason: "timeout", canRetry: true };
     if (
       (code && NETWORK_CODES.has(code)) ||
       (error instanceof DOMException && error.name === "NetworkError")
@@ -237,19 +272,8 @@ function classifyTransport(error: unknown, responseStarted: boolean): Failure {
       networkFailure = true;
     error = error.cause;
   }
-  if (networkFailure) return { reason: responseStarted ? "response" : "network" };
-  return { reason: "unexpected" };
-}
-
-function retryable(failure: Failure): boolean {
-  return (
-    failure.reason === "timeout" ||
-    failure.reason === "network" ||
-    (failure.reason === "http" &&
-      (failure.status === 408 ||
-        failure.status === 429 ||
-        (failure.status >= 500 && failure.status < 600)))
-  );
+  if (networkFailure) return { reason: received2xx ? "response" : "network", canRetry: true };
+  return { reason: "unexpected", canRetry: false };
 }
 
 /** Narrow the validated response to the portable fields before returning it to applications. */
@@ -257,8 +281,6 @@ function portableResult<Q extends Questions>(raw: SystemOneResult<Q>): SystemOne
   if (!raw.model.trim()) throw new DecisionsError("Missing reported model", { kind: "response" });
   const answers = Object.fromEntries(
     Object.entries<ResultFor<Questions[string]>>(raw.answers).map(([id, answer]) => {
-      if ("missing" in answer && answer.missing === true)
-        throw new DecisionsError("Incomplete Decisions answer", { kind: "response" });
       if (answer.type === "noul") {
         return [
           id,
@@ -410,11 +432,10 @@ export class CascadeClient {
         });
         return { ...result.winner, call_id, attempts };
       }
-      const failure = classify(result.error, result.responseStarted);
+      const { canRetry, ...failure } = classify(result.error, provider, result.received2xx);
       const failed = { ...attempt, outcome: "failed" as const, ...failure };
       attempts.push(failed);
       causes.push(result.error);
-      const canRetry = retryable(failure);
       const hasNext = offset + 1 < this.#targets.length;
       const will_advance = canRetry && hasNext && performance.now() < end;
       console.error(
@@ -444,11 +465,11 @@ export class CascadeClient {
     request: SystemOneRequest<Q>,
     deadline: number,
     signal?: AbortSignal,
-  ): Promise<{ winner: SystemOneResult<Q> } | { error: unknown; responseStarted?: boolean }> {
+  ): Promise<{ winner: SystemOneResult<Q> } | { error: unknown; received2xx?: boolean }> {
     const controller = new AbortController();
     const timeout = new EntryTimeout();
     let status: WireStatus | undefined;
-    let responseStarted = false;
+    let received2xx = false;
     let interrupt!: (result: { error: unknown }) => void;
     const interrupted = new Promise<{ error: unknown }>((resolve) => {
       interrupt = resolve;
@@ -469,7 +490,7 @@ export class CascadeClient {
             if (performance.now() >= deadline) throw timeout;
             const response = await fetch(url, { ...init, redirect: "manual" });
             if (response.ok) {
-              responseStarted = true;
+              received2xx = true;
               return response;
             }
             if (response.status < 100) throw new Error("fetch returned no HTTP status");
@@ -481,7 +502,7 @@ export class CascadeClient {
           },
         })
         .then((raw) => ({ winner: portableResult(raw) }))
-        .catch((error: unknown) => ({ error, responseStarted }));
+        .catch((error: unknown) => ({ error, received2xx }));
       this.#track(work);
       const result = await Promise.race([work, interrupted]);
       signal?.throwIfAborted();

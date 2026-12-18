@@ -157,9 +157,11 @@ to cancel the whole call.
 The first valid result wins. Each entry gets one attempt, using its own
 default model unless pinned. Configure credentials for every provider and
 only include destinations allowed to receive the entire input.
-A one-entry list sets a deadline without
-fallback. The default is 10 seconds per attempt. Only timeouts, network
-failures and HTTP 408, 429 and 5xx advance.
+A one-entry list sets a deadline without fallback. The default is 10 seconds
+per attempt. Timeouts, network failures, HTTP 408, 429 and 5xx, and empty,
+incomplete or malformed 2xx responses trigger the next entry. Explicit
+refusals and provider blocks stop the call. The next entry receives all
+questions again. Answers from failed attempts are discarded.
 Every failed attempt emits an ERROR log. Inspect `CascadeError.attempts`
 on failure. The winner's usage excludes earlier attempts, which can still
 incur charges.

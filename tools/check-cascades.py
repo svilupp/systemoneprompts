@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 import os
 import subprocess
@@ -9,7 +10,7 @@ import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from time import monotonic
+from time import monotonic, sleep
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = {
@@ -83,6 +84,28 @@ class Endpoint(BaseHTTPRequestHandler):
                 b"invalid-size\r\nbody-secret\r\n0\r\n\r\n"
             )
             self.close_connection = True
+            return
+        if reply in ("empty", "invalid-json", "refusal", "bad-gzip"):
+            if reply == "bad-gzip":
+                data = bytearray(gzip.compress(b'{"error":"body-secret"}'))
+                data[-8] ^= 0xff  # Corrupt the checksum.
+            else:
+                data = {
+                    "empty": b"",
+                    "invalid-json": b'{"model":"body-secret","answers":',
+                    "refusal": b'{"answers":{"urgent":{"type":"refusal"}}}',
+                }[reply]
+            self.send_response(204 if reply == "empty" else 200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            if reply == "bad-gzip":
+                self.send_header("Content-Encoding", "gzip")
+            self.end_headers()
+            if reply == "bad-gzip":
+                # Let all three runtimes observe the 200 before reading the bad body.
+                self.wfile.flush()
+                sleep(0.05)
+            self.wfile.write(data)
             return
         if reply == "ok":
             data = json.dumps(
@@ -183,8 +206,12 @@ def exercise(server, cwd, label, command):
                 elapsed_ms = sum(row["elapsed_ms"] for row in errors[: i + 1])
                 stalls = sum(reply in ("silent", 200) for reply in replies[: i + 1])
                 assert elapsed_ms >= 900 * stalls and event["elapsed_ms"] <= 1500, event
-            elif replies[i] in ("malformed", "malformed-headers", "partial-headers"):
+            elif replies[i] in ("malformed-headers", "partial-headers"):
                 assert event["reason"] in ("response", "unexpected"), event
+            elif replies[i] in ("empty", "invalid-json", "malformed", "bad-gzip"):
+                assert event["reason"] == "response", event
+            elif replies[i] == "refusal":
+                assert event["reason"] == "refusal", event
             elif replies[i] == "disconnect":
                 assert event["reason"] == "network", event
             else:
@@ -220,7 +247,10 @@ def exercise(server, cwd, label, command):
     # A root cascade cannot also select a scalar provider; nothing is sent.
     _, errors, _, _ = invoke([], "run", "conflict.toml", "--json", code=1)
     assert not errors
-    run("malformed", code=1)
+    run("empty", "invalid-json", "ok")
+    run("invalid-json", "refusal", code=1)
+    run("malformed", "ok")
+    run("bad-gzip", "ok")
     run("malformed-headers", code=1)
     run("partial-headers", code=1)
     _, errors, _, _ = invoke(

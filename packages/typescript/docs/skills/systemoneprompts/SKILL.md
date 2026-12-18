@@ -137,8 +137,10 @@ Existing `[provider]` tables with `cascade = [{ name = "...", model = "..." }]`
 still work; write new definitions with `[cascade]`.
 
 Use only providers authorized to see the whole input and configure every key.
-Each entry gets one attempt. A timeout, network failure or HTTP 408, 429 or
-5xx can trigger the next. Inspect stderr and `attempts` even on success.
+Each entry gets one attempt. Timeouts, network failures, HTTP 408, 429 or
+5xx and invalid 2xx bodies can trigger the next entry. Explicit refusals
+and provider blocks stop the call. Each entry answers the full set of
+questions. Inspect stderr and `attempts` even on success.
 Do not combine the table with root model or URL pins, CLI routing flags,
 caching, assets or Box. Pass the generated `providerPlan` (or a `{ models, timeoutMs }` literal)
 to `new CascadeClient(...)` and call `systemOne({state, questions})`. Check thresholds with one model

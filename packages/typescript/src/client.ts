@@ -6,7 +6,11 @@ import {
   isCachingFetch,
   isCloudflareFetch,
 } from "./cloudflare.js";
-import { DecisionsError, validateNormalizedDecisionsResult } from "./decisions-codec.js";
+import {
+  cascadeResponseIssue,
+  DecisionsError,
+  validateNormalizedDecisionsResult,
+} from "./decisions-codec.js";
 import { isPlainObject } from "./json.js";
 import { DEFAULT_MODEL } from "./model.js";
 import type { Fetch, Questions, SystemOneRequest, SystemOneResult } from "./native.js";
@@ -15,7 +19,7 @@ import { openRouterBaseURL } from "./openrouter.js";
 export const DEFAULT_BASE_URL = "https://api.typesafe.ai";
 export const DEFAULT_TIMEOUT_MS = 10_000;
 const SYSTEM_ONE_PATH = "/v1/systemone";
-const CLIENT_VERSION = "0.5.0";
+const CLIENT_VERSION = "0.5.1";
 const DEFAULT_MAX_RETRIES = 2;
 function isRetryStatus(status: number): boolean {
   return status === 408 || status === 429 || (status >= 500 && status < 600);
@@ -210,8 +214,15 @@ export class TypeSafeClient {
     const path = this.provider === "openrouter" ? "/decisions" : SYSTEM_ONE_PATH;
     if (this.#cascadeNative) {
       // The cascade already preflighted the snapshot against its text-only destinations.
-      const raw = await this.#postJson(path, body, options);
-      return validateNormalizedDecisionsResult(raw, questions, DecisionsError);
+      const { parsed, requestId } = await this.#postJson(path, body, options);
+      if (cascadeResponseIssue(parsed, this.provider)) {
+        throw new DecisionsError("Invalid Decisions response", {
+          kind: "response",
+          body: parsed,
+          requestId,
+        });
+      }
+      return validateNormalizedDecisionsResult(parsed, questions, DecisionsError);
     }
     try {
       validateVisionRequest(
@@ -225,14 +236,14 @@ export class TypeSafeClient {
     const visionQuestions = hasVisionFeatures(body)
       ? (JSON.parse(JSON.stringify(questions)) as Record<string, unknown>)
       : undefined;
-    const parsed = await this.#postJson(path, body, options);
+    const { parsed } = await this.#postJson(path, body, options);
     if (visionQuestions !== undefined && !isVisionResponse(parsed, visionQuestions)) {
       throw new TypeSafeClientError("invalid System One response: image/Box contract");
     }
     return parsed as SystemOneResult<Q>;
   }
 
-  async #postJson(path: string, body: unknown, options: SystemOneCallOptions): Promise<unknown> {
+  async #postJson(path: string, body: unknown, options: SystemOneCallOptions) {
     const timeout =
       options.timeout === undefined ? this.timeout : positiveMs("timeout", options.timeout);
     const url = `${this.baseURL}${path}`;
@@ -266,7 +277,7 @@ export class TypeSafeClient {
           fetch,
         );
         const requestId = response.headers.get("x-typesafe-request-id") ?? undefined;
-        if (response.ok) return parsed;
+        if (response.ok) return { parsed, requestId };
         const ErrorType = response.status === 429 ? TypeSafeRateLimitError : TypeSafeHttpError;
         const error = new ErrorType(
           response.status,
